@@ -1,0 +1,13 @@
+# Dependencies and build output
+node_modules/
+dist/
+out/
+
+# Supabase CLI local link state
+supabase/.temp/
+.supabase/
+
+# Environment files (secrets stay on this machine)
+.env
+.env.*
+!.env.example

@@ -1,0 +1,121 @@
+# Supabase local configuration for VANTA Skill Arena
+# Docs: https://supabase.com/docs/guides/local-development/cli/config
+
+project_id = "vanta-skill-arena"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:5173", "http://localhost:3000"]
+jwt_expiry = 3600
+enable_signup = true
+# Twitch OAuth account linking needs the Twitch provider + manual linking.
+# Hosted projects: enable the Twitch provider in the Supabase dashboard
+# (Authentication -> Providers -> Twitch) and turn on "Allow manual linking"
+# (Authentication -> Settings). Callback URL: https://<project-ref>.supabase.co/auth/v1/callback
+# Local development: set the two env vars below and flip enabled to true.
+[auth.external.twitch]
+enabled = false
+client_id = "env(SUPABASE_AUTH_TWITCH_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_TWITCH_CLIENT_SECRET)"
+redirect_uri = "http://localhost:3000"
+
+[storage]
+enabled = true
+file_size_limit = "25MiB"
+
+# Admin functions verify the caller's JWT inside the handler (requireStaff) as well.
+[functions.admin-games-config]
+verify_jwt = true
+
+[functions.admin-h2h-formats]
+verify_jwt = true
+
+[functions.admin-game-rulebooks]
+verify_jwt = true
+
+[functions.admin-platform-settings]
+verify_jwt = true
+
+[functions.admin-monetization]
+verify_jwt = true
+
+[functions.admin-match-rules]
+verify_jwt = true
+
+[functions.admin-tournaments]
+verify_jwt = true
+
+[functions.admin-withdrawals]
+verify_jwt = true
+
+[functions.admin-disputes]
+verify_jwt = true
+
+[functions.admin-staff]
+verify_jwt = true
+
+[functions.admin-kyc]
+verify_jwt = true
+
+[functions.admin-state-compliance]
+verify_jwt = true
+
+[functions.admin-tickets]
+verify_jwt = true
+
+# RunPod AI worker controller: validates the caller's JWT / service key / cron secret
+# inside the handler (pg_net cron sends the service-role secret, not a user JWT).
+[functions.runpod-controller]
+verify_jwt = false
+
+# Player function: verifies the caller's JWT inside the handler as well.
+[functions.geo-check]
+verify_jwt = true
+
+[functions.twitch-clips]
+verify_jwt = true
+
+[functions.sync-twitch-oauth-profile]
+verify_jwt = true
+
+[functions.verify-live-ready]
+verify_jwt = true
+
+[functions.generate-match-vods]
+verify_jwt = true
+
+# Webhooks authenticate by HMAC signature, not by Supabase JWT.
+[functions.twitch-eventsub-webhook]
+verify_jwt = false
+
+# Legacy EventSub callback alias (same handler as twitch-eventsub-webhook).
+[functions.twitch-eventsub]
+verify_jwt = false
+
+[functions.gocardless-webhook]
+verify_jwt = false
+
+# Player function: verifies the caller's JWT inside the handler as well.
+[functions.polar-card-checkout]
+verify_jwt = true
+
+# Polar card processor webhook: authenticates by Standard Webhooks signature.
+[functions.polar-webhook]
+verify_jwt = false

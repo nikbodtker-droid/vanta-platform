@@ -1,0 +1,19 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# Netlify Edge Function `netlify/edge-functions/ai-worker-proxy.ts` proxies
+# /wager/*, /clip-review/*, /vision/*, /gatekeeper/*, /healthz and /health to
+# the AI worker and injects X-VANTA-WORKER-SECRET from server-side env vars.
+# Authorization before injection:
+#   - GET /wager/{id}?view=spectator, GET /health(z), POST /vision/eventsub: public
+#   - /gatekeeper/*: any signed-in Supabase user
+#   - /vision/* and /clip-review/*: active staff (owner / manager / support)
+# Set these in Netlify (Site configuration -> Environment variables), never as VITE_:
+#   AI_VISION_WORKER_URL=https://your-worker-host   (RunPod proxy URL or ngrok URL)
+#   AI_WORKER_SECRET=<same value as ai-referee/.env AI_WORKER_SECRET>
+# The proxy verifies Supabase tokens using the existing public project values:
+#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY
+# (optional server-only aliases: SUPABASE_URL, SUPABASE_ANON_KEY).
+# The same AI_WORKER_SECRET must also be saved in Supabase Edge Function secrets
+# for runpod-controller health probes.

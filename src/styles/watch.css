@@ -1,0 +1,1658 @@
+/* ==========================================================================
+   Watch Live — nav live dot, full-viewport vertical swipe feed, stacked
+   Twitch players, and the Live AI Match Scoreboard Bar underneath the videos
+   ========================================================================== */
+
+/* ---------- Navigation: red live dot (floating dock) ---------- */
+
+.nav-live-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff4655;
+  box-shadow: 0 0 0 0 rgba(255, 70, 85, 0.6), 0 0 9px rgba(255, 70, 85, 0.95);
+  animation: navLivePulse 1.7s ease-out infinite;
+}
+
+.dock-icon.has-live-dot .dock-live-dot {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid #131315;
+  box-sizing: content-box;
+}
+
+/* ---------- Page + vertical scroll-snap feed ---------- */
+
+.app-main:has(.watch-page) {
+  padding-bottom: 0;
+}
+
+/* The sandbox-only Demo View pill would sit on top of the scoreboard on phones. */
+.app-shell:has(.watch-page) .demo-switcher {
+  display: none;
+}
+
+.watch-page {
+  --watch-red: #ff4655;
+  --watch-dock-pad: 78px;
+  --watch-card-pad-y: 18px;
+  --watch-card-pad-x: 16px;
+  --watch-rail-w: 44px;
+  --watch-rail-offset: 14px;
+  --watch-rail-gap: 20px;
+  position: relative;
+  height: calc(100dvh - var(--hud-h));
+  overflow: hidden;
+  background:
+    radial-gradient(1100px 620px at 50% -10%, rgba(255, 70, 85, 0.07), transparent 62%),
+    radial-gradient(800px 520px at 100% 100%, rgba(255, 70, 85, 0.06), transparent 60%),
+    #0e0e10;
+}
+
+.watch-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.watch-empty strong {
+  font-family: var(--font-display);
+  font-size: clamp(22px, 4vw, 34px);
+  letter-spacing: 0.02em;
+  color: #f1f1f3;
+}
+
+.watch-empty p {
+  max-width: 460px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted-2);
+}
+
+.watch-feed {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  outline: none;
+}
+
+.watch-feed::-webkit-scrollbar {
+  display: none;
+}
+
+.watch-card {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--watch-card-pad-y) / 2) var(--watch-card-pad-x)
+    calc(var(--watch-card-pad-y) / 2 + var(--watch-dock-pad));
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+/* Width fits one 16:9 player + the player switch + the measured scoreboard bar inside one screen. */
+.watch-card-inner {
+  width: min(
+    100%,
+    clamp(
+      210px,
+      calc(
+        (100dvh - var(--hud-h) - var(--watch-dock-pad) - var(--watch-card-pad-y) - 20px -
+              var(--watch-board-h, 210px) - 60px) * 1.778
+      ),
+      680px
+    )
+  );
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------- One Twitch player at a time + P1 / P2 switch ---------- */
+
+.watch-videos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.watch-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(120% 140% at 12% 0%, rgba(255, 70, 85, 0.1), transparent 55%),
+    #0d0d0f;
+  border: 1px solid rgba(255, 255, 255, 0.156);
+  box-shadow: 0 14px 34px rgba(10, 10, 12, 0.45);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.watch-stage.is-winner {
+  border-color: rgba(229, 185, 92, 0.6);
+  box-shadow:
+    0 0 0 1px rgba(229, 185, 92, 0.28),
+    0 0 30px rgba(229, 185, 92, 0.14),
+    0 14px 34px rgba(10, 10, 12, 0.45);
+}
+
+.watch-stage.is-winner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px rgba(229, 185, 92, 0.65);
+  pointer-events: none;
+}
+
+.watch-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+.watch-stage-idle {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 12px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.watch-stage-idle .avatar {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.06), 0 0 28px rgba(255, 70, 85, 0.22);
+}
+
+.watch-stage-idle strong {
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  color: #f1f1f3;
+}
+
+.watch-stage-idle span:last-child {
+  font-size: 0.72rem;
+  color: var(--muted-2);
+}
+
+.watch-stage-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  text-align: center;
+  background: rgba(13, 13, 15, 0.9);
+  color: #c5c5c7;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+  transition: opacity 0.25s ease, visibility 0.25s ease;
+}
+
+.watch-stage.is-loaded .watch-stage-loading {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.watch-stage-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: var(--cyan);
+  animation: watchSpin 0.8s linear infinite;
+}
+
+.watch-stage-chip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 52px);
+  padding: 4px 9px 4px 4px;
+  border-radius: 999px;
+  background: rgba(13, 13, 15, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.watch-stage-p {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.04em;
+}
+
+.watch-stage-p.p1 {
+  color: #202022;
+  background: linear-gradient(135deg, #ff8a94, #e63a48);
+}
+
+.watch-stage-p.p2 {
+  color: #1b1b1d;
+  background: linear-gradient(135deg, #a0a0aa, #a0a0aa);
+}
+
+.watch-stage-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  color: #f7f7f9;
+}
+
+.watch-stage-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ff9aa5;
+}
+
+.watch-stage-live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--watch-red, #ff4655);
+  box-shadow: 0 0 8px rgba(255, 70, 85, 0.95);
+  animation: watchRedPulse 1.6s ease-out infinite;
+}
+
+.watch-stage-won {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e5b95c;
+}
+
+.watch-stage-ext {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(13, 13, 15, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e5e5e7;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.watch-stage-ext:hover {
+  background: rgba(145, 71, 255, 0.92);
+  border-color: rgba(160, 160, 170, 0.8);
+  color: #fff;
+}
+
+.watch-switch {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(16, 16, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.172);
+}
+
+.watch-switch-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.watch-switch-btn:hover {
+  color: #f1f1f3;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.watch-switch-btn.is-active.p1 {
+  color: #f7f7f9;
+  background: rgba(255, 70, 85, 0.13);
+  border-color: rgba(255, 70, 85, 0.45);
+}
+
+.watch-switch-btn.is-active.p2 {
+  color: #f7f7f9;
+  background: rgba(160, 160, 170, 0.16);
+  border-color: rgba(160, 160, 170, 0.5);
+}
+
+.watch-switch-btn .watch-stage-p {
+  display: inline-flex;
+  align-items: center;
+}
+
+.watch-switch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-switch-won {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #e5b95c;
+}
+
+.watch-switch-btn:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+/* ---------- Live AI Match Scoreboard Bar (under the videos) ---------- */
+
+.watch-board-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.watch-board {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 160% at 0% 0%, rgba(255, 70, 85, 0.08), transparent 46%),
+    linear-gradient(180deg, #1a1a1c 0%, #111113 100%);
+  border: 1px solid rgba(255, 255, 255, 0.187);
+  box-shadow: 0 18px 40px rgba(10, 10, 12, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.watch-board::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(255, 70, 85, 0.8), rgba(255, 70, 85, 0.6), transparent);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.watch-board.is-final::before {
+  background: linear-gradient(90deg, transparent, rgba(229, 185, 92, 0.9), rgba(61, 220, 132, 0.75), transparent);
+}
+
+.watch-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.watch-board-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.watch-board-gameicon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.watch-board-titlecopy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.watch-board-titlecopy strong {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-board-sub {
+  min-width: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-board-platform {
+  color: var(--muted-2);
+}
+
+.watch-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.watch-status.live {
+  color: #ffdbe0;
+  background: rgba(255, 70, 85, 0.16);
+  border: 1px solid rgba(255, 70, 85, 0.52);
+}
+
+.watch-status.final {
+  color: #ffe89a;
+  background: rgba(229, 185, 92, 0.12);
+  border: 1px solid rgba(229, 185, 92, 0.46);
+}
+
+.watch-red-dot {
+  flex: none;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--watch-red, #ff4655);
+  box-shadow: 0 0 8px rgba(255, 70, 85, 0.95);
+  animation: watchRedPulse 1.6s ease-out infinite;
+}
+
+.watch-board-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  min-width: 0;
+}
+
+.watch-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: rgba(255, 70, 85, 0.08);
+  border: 1px solid rgba(255, 70, 85, 0.28);
+  color: #a0a0aa;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.watch-rule svg {
+  flex: none;
+  color: var(--cyan);
+}
+
+.watch-stake {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: -0.02em;
+  color: #e5e5e7;
+  white-space: nowrap;
+}
+
+.watch-stake strong {
+  color: #fff;
+  font-weight: 700;
+}
+
+.watch-stake i {
+  font-style: normal;
+  color: var(--muted-2);
+}
+
+.watch-stake > span strong {
+  color: #e5b95c;
+}
+
+.watch-board-scores {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+}
+
+.watch-score {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.125);
+  transition: border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
+}
+
+.watch-score.is-leader {
+  background: linear-gradient(135deg, rgba(61, 220, 132, 0.18) 0%, rgba(229, 185, 92, 0.11) 100%);
+  border-color: rgba(229, 185, 92, 0.58);
+  box-shadow: inset 0 0 22px rgba(229, 185, 92, 0.08), 0 0 20px rgba(61, 220, 132, 0.14);
+}
+
+.watch-score-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.watch-score.player2 .watch-score-top {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.watch-score-id {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.watch-score-slot {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.watch-score-name {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #f8f8fa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-score-bottom {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.watch-score.player2 .watch-score-bottom {
+  justify-content: flex-end;
+}
+
+.watch-score-num {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  color: #f0f0f2;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-score-unit {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.watch-score.is-leader .watch-score-num {
+  color: #e5b95c;
+  text-shadow: 0 0 22px rgba(229, 185, 92, 0.45);
+}
+
+.watch-score.is-leader .watch-score-unit {
+  color: #b8f5d3;
+}
+
+.watch-lead-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: #202022;
+  background: linear-gradient(100deg, #e5b95c, #7dffb2);
+  box-shadow: 0 0 12px rgba(229, 185, 92, 0.32);
+  white-space: nowrap;
+}
+
+.watch-score.player2 .watch-lead-chip {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.watch-score-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.125);
+  overflow: hidden;
+}
+
+.watch-score-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff4655, #ff4655);
+  transition: width 0.5s ease;
+}
+
+.watch-score.is-leader .watch-score-progress span {
+  background: linear-gradient(90deg, #3ddc84, #e5b95c);
+}
+
+.watch-board-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 1px;
+}
+
+.watch-vs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  background: linear-gradient(135deg, #ff8a94, #e63a48);
+  box-shadow: 0 0 16px rgba(255, 70, 85, 0.32);
+}
+
+.watch-mid-tag {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted-2);
+  white-space: nowrap;
+}
+
+.watch-mid-tag.is-final {
+  color: #e5b95c;
+}
+
+.watch-board-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.watch-ai {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f1f1f3;
+  white-space: nowrap;
+}
+
+.watch-ai-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3ddc84;
+  box-shadow: 0 0 8px rgba(61, 220, 132, 0.95);
+  animation: watchAiPulse 1.5s ease-out infinite;
+}
+
+.watch-foot-note {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  color: var(--muted-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-winner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 12px;
+  background: linear-gradient(100deg, rgba(229, 185, 92, 0.17), rgba(61, 220, 132, 0.12));
+  border: 1px solid rgba(229, 185, 92, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 24px rgba(229, 185, 92, 0.12);
+}
+
+.watch-winner-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.watch-trophy {
+  flex: none;
+  font-size: 17px;
+  line-height: 1;
+  filter: drop-shadow(0 0 8px rgba(229, 185, 92, 0.5));
+}
+
+.watch-winner-text {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #ffe9a6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-winner-text strong {
+  color: #fff;
+  font-weight: 700;
+}
+
+.watch-winner-pay {
+  color: #7dffb2;
+  font-weight: 700;
+}
+
+.watch-challenge.btn {
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: 12.5px;
+  border-radius: 10px;
+}
+
+/* ---------- Compact scoreboard: data-tier="compact" set by WatchMatchCard ----------
+   Tier thresholds live in JS (nextBoardTier) with hysteresis, because the column
+   width is derived from the measured bar height. */
+
+  .watch-card-inner[data-tier="compact"] .watch-board {
+    gap: 6px;
+    padding: 9px 10px;
+    border-radius: 15px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-board-head {
+    gap: 6px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-board-title {
+    gap: 6px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-board-gameicon {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-board-titlecopy strong {
+    font-size: 12.5px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-board-sub {
+    font-size: 9.5px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-board-platform {
+    display: none;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-status {
+    height: 20px;
+    padding: 0 7px;
+    font-size: 8.5px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-rule {
+    height: 21px;
+    gap: 4px;
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-stake {
+    gap: 5px;
+    font-size: 10.5px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-board-scores {
+    gap: 5px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-score {
+    gap: 4px;
+    padding: 6px;
+    border-radius: 10px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-score-top {
+    gap: 5px;
+  }
+
+  /* Avatar size comes from an inline prop, so the compact override needs !important. */
+  .watch-card-inner[data-tier="compact"] .watch-score-top .avatar {
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 10px !important;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-score-slot {
+    font-size: 7px;
+    letter-spacing: 0.06em;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-score-name {
+    font-size: 11.5px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-score-num {
+    font-size: 24px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-score-unit {
+    font-size: 8.5px;
+    letter-spacing: 0.05em;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-lead-chip {
+    height: 16px;
+    padding: 0 5px;
+    font-size: 7px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-vs {
+    width: 26px;
+    height: 26px;
+    font-size: 10px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-mid-tag {
+    font-size: 7px;
+    letter-spacing: 0.04em;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-ai {
+    gap: 4px;
+    font-size: 8px;
+    letter-spacing: 0.05em;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-foot-note {
+    display: none;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-winner {
+    gap: 5px 6px;
+    padding: 6px;
+    border-radius: 10px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-trophy {
+    font-size: 15px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-winner-text {
+    font-size: 12px;
+  }
+
+  .watch-card-inner[data-tier="compact"] .watch-challenge.btn {
+    height: 30px;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 11.5px;
+    border-radius: 9px;
+  }
+
+/* ---------- Mini scoreboard: data-tier="mini" for short phones ----------
+   header + floating dock + two 16:9 players + bar. Avatars stack above
+   full-width usernames so player names stay readable. */
+
+  .watch-card-inner[data-tier="mini"] .watch-board {
+    gap: 5px;
+    padding: 8px 9px;
+    border-radius: 14px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-board-head {
+    gap: 5px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-board-title {
+    gap: 5px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-board-gameicon {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    font-size: 12px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-board-titlecopy strong {
+    font-size: 12px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-board-sub {
+    font-size: 9px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-status {
+    height: 19px;
+    padding: 0 6px;
+    font-size: 8px;
+    letter-spacing: 0.05em;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-board-meta {
+    gap: 3px 6px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-rule {
+    height: 20px;
+    gap: 4px;
+    padding: 0 6px;
+    font-size: 9.5px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-rule svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-stake {
+    gap: 4px;
+    font-size: 10px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-board-scores {
+    gap: 4px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score {
+    gap: 3px;
+    padding: 5px 6px;
+    border-radius: 9px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-top {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score.player2 .watch-score-top {
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-top .avatar {
+    width: 22px !important;
+    height: 22px !important;
+    font-size: 8px !important;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-slot {
+    display: none;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-id {
+    width: 100%;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-name {
+    width: 100%;
+    font-size: 11px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-bottom {
+    gap: 4px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-num {
+    font-size: 22px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-unit {
+    font-size: 8px;
+    letter-spacing: 0.04em;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-lead-chip {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    height: 15px;
+    margin: 0;
+    padding: 0 4px;
+    font-size: 6.5px;
+    letter-spacing: 0.05em;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score.player2 .watch-lead-chip {
+    left: 5px;
+    right: auto;
+    margin: 0;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-score-progress {
+    height: 3px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-vs {
+    width: 24px;
+    height: 24px;
+    font-size: 9.5px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-mid-tag {
+    display: none;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-ai {
+    font-size: 7.5px;
+    letter-spacing: 0.04em;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-winner {
+    gap: 3px 5px;
+    padding: 5px 5px 5px 7px;
+    border-radius: 9px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-winner-line {
+    gap: 5px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-trophy {
+    font-size: 13px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-winner-text {
+    font-size: 10.5px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-challenge.btn {
+    height: 28px;
+    gap: 4px;
+    padding: 0 8px;
+    font-size: 10.5px;
+    border-radius: 8px;
+  }
+
+  .watch-card-inner[data-tier="mini"] .watch-challenge.btn svg {
+    width: 12px;
+    height: 12px;
+  }
+
+/* ---------- Nano scoreboard: data-tier="nano" for very narrow columns ----------
+   Tiny phones and short desktop windows. Each player gets a full-width row
+   (avatar + username + score + chip) so usernames stay readable. */
+
+.watch-card-inner[data-tier="nano"] .watch-board {
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 14px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-head {
+  gap: 5px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-title {
+  gap: 5px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-gameicon {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-titlecopy strong {
+  font-size: 12px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-sub {
+  font-size: 9px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-platform {
+  display: none;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-status {
+  height: 19px;
+  padding: 0 6px;
+  font-size: 8px;
+  letter-spacing: 0.05em;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-meta {
+  gap: 3px 6px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-rule {
+  height: 20px;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 9.5px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-rule svg {
+  width: 11px;
+  height: 11px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-stake {
+  gap: 4px;
+  font-size: 10px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-board-scores {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-vs,
+.watch-card-inner[data-tier="nano"] .watch-mid-tag {
+  display: none;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 5px 7px 6px;
+  border-radius: 9px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-top {
+  flex: 1 1 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score.player2 .watch-score-top {
+  flex-direction: row;
+  text-align: left;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-top .avatar {
+  width: 20px !important;
+  height: 20px !important;
+  font-size: 7.5px !important;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-slot {
+  display: none;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-id {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-name {
+  width: auto;
+  font-size: 11px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-bottom {
+  flex: none;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-num {
+  font-size: 21px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-unit {
+  font-size: 8px;
+  letter-spacing: 0.04em;
+}
+
+/* The row keeps the gold/green leader highlight; the text chip is hidden so the
+   username always has room next to the score. */
+.watch-card-inner[data-tier="nano"] .watch-lead-chip {
+  display: none;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-score-progress {
+  flex-basis: 100%;
+  height: 3px;
+  margin-top: 1px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-ai {
+  font-size: 7.5px;
+  letter-spacing: 0.04em;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-foot-note {
+  display: none;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-winner {
+  gap: 3px 5px;
+  padding: 5px 5px 5px 7px;
+  border-radius: 9px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-winner-line {
+  gap: 4px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-trophy {
+  font-size: 12px;
+}
+
+/* Very narrow bars wrap the winner line instead of cutting off a long username. */
+.watch-card-inner[data-tier="nano"] .watch-winner-text {
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-challenge.btn {
+  height: 28px;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  border-radius: 8px;
+}
+
+.watch-card-inner[data-tier="nano"] .watch-challenge.btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- Right-side feed navigation rail ---------- */
+
+.watch-rail {
+  position: absolute;
+  top: 50%;
+  right: var(--watch-rail-offset);
+  width: var(--watch-rail-w);
+  z-index: 30;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 6px;
+  border-radius: 999px;
+  background: rgba(16, 16, 18, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.172);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 14px 34px rgba(10, 10, 12, 0.45);
+}
+
+.watch-rail-live {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.125);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #ffb3bc;
+}
+
+.watch-rail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.187);
+  background: rgba(255, 255, 255, 0.045);
+  color: #e8e8ea;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.watch-rail-btn:hover:not(:disabled) {
+  border-color: rgba(255, 70, 85, 0.6);
+  background: rgba(255, 70, 85, 0.14);
+  color: #fff;
+}
+
+.watch-rail-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.watch-rail-dots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.watch-rail-dot {
+  position: relative;
+  width: 22px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.watch-rail-dot::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.39);
+  transition: height 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.watch-rail-dot:hover::before {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.watch-rail-dot.active::before {
+  height: 20px;
+  background: linear-gradient(180deg, #ff4655, #ff8a94);
+  box-shadow: 0 0 12px rgba(255, 70, 85, 0.7);
+}
+
+.watch-rail-count {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 640px) {
+  .watch-page {
+    --watch-card-pad-y: 16px;
+    --watch-card-pad-x: 8px;
+    --watch-rail-w: 30px;
+    --watch-rail-offset: 5px;
+  }
+
+  .watch-stage {
+    border-radius: 13px;
+  }
+
+  .watch-stage-chip {
+    top: 6px;
+    left: 6px;
+    gap: 5px;
+    padding: 3px 8px 3px 3px;
+  }
+
+  .watch-stage-ext {
+    top: 6px;
+    right: 6px;
+    width: 26px;
+    height: 26px;
+  }
+
+  .watch-rail {
+    gap: 6px;
+    padding: 6px 3px;
+  }
+
+  .watch-rail-live,
+  .watch-rail-btn {
+    display: none;
+  }
+
+  .watch-rail-count {
+    font-size: 8px;
+  }
+}
+
+/* 641-820px: reserve space for the feed rail so it never covers the player card. */
+@media (min-width: 641px) and (max-width: 820px) {
+  .watch-card {
+    padding-left: 28px;
+    padding-right: calc(var(--watch-rail-w) + var(--watch-rail-offset) + var(--watch-rail-gap));
+  }
+}
+
+/* Short landscape screens and tiny windows: keep both 16:9 players stacked and
+   let the card scroll vertically instead of shrinking them to an unreadable size.
+   The card also reserves 78px for the floating dock, so the fallback starts
+   35px higher. */
+@media (max-height: 630px) {
+  .watch-card {
+    align-items: flex-start;
+    overflow-y: auto;
+  }
+
+  .watch-card-inner {
+    width: min(100%, 520px);
+    margin-top: auto;
+    margin-bottom: auto;
+  }
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes navLivePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 70, 85, 0.6), 0 0 9px rgba(255, 70, 85, 0.95);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(255, 70, 85, 0), 0 0 9px rgba(255, 70, 85, 0.95);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 70, 85, 0), 0 0 9px rgba(255, 70, 85, 0.95);
+  }
+}
+
+@keyframes watchRedPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 70, 85, 0.6), 0 0 8px rgba(255, 70, 85, 0.95);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(255, 70, 85, 0), 0 0 8px rgba(255, 70, 85, 0.95);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 70, 85, 0), 0 0 8px rgba(255, 70, 85, 0.95);
+  }
+}
+
+@keyframes watchAiPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(61, 220, 132, 0.6), 0 0 8px rgba(61, 220, 132, 0.95);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(61, 220, 132, 0), 0 0 8px rgba(61, 220, 132, 0.95);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(61, 220, 132, 0), 0 0 8px rgba(61, 220, 132, 0.95);
+  }
+}
+
+@keyframes watchSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-live-dot,
+  .watch-red-dot,
+  .watch-ai-dot,
+  .watch-stage-live i,
+  .watch-stage-spinner {
+    animation: none !important;
+  }
+
+  .watch-rail-dot::before,
+  .watch-score,
+  .watch-score-progress span,
+  .watch-stage,
+  .watch-stage-loading {
+    transition: none !important;
+  }
+}

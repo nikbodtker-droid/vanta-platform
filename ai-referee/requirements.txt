@@ -1,0 +1,32 @@
+# Self-hosted AI referee -- 100% open-source runtime dependencies.
+# Python 3.10+ (tested on 3.12). Windows CPU and RunPod CUDA use the same list.
+
+# Web server
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+pydantic>=2.7,<3.0
+httpx>=0.27,<1.0
+
+# Capture + image processing (OpenCV headless + bundled FFmpeg fallback)
+numpy>=1.26,<3.0
+opencv-python-headless>=4.9,<5.0
+streamlink>=6.7,<8.0
+imageio-ffmpeg>=0.5,<1.0
+
+# Local clip reader / VOD scan (POST /clip-review, /clip-review/sandbox-scan):
+# downloads Twitch clips / VODs with yt-dlp for local OCR, sandbox scan and optional Gemini review.
+yt-dlp>=2024.8.6
+
+# Local OCR (EasyOCR pulls PyTorch; on CPU-only Windows install the CPU wheel first
+# from https://download.pytorch.org/whl/cpu if you want a smaller download).
+easyocr>=1.7,<2.0
+rapidfuzz>=3.6,<4.0
+
+# PaddleOCR backend for Module B/C vision (/vision) and OCR_BACKEND=paddleocr.
+# paddlepaddle is the CPU wheel; on a CUDA host with paddlepaddle-gpu installed,
+# PaddleOCREngine uses GPU automatically (otherwise it falls back to CPU cleanly).
+paddleocr>=2.7,<4.0
+paddlepaddle>=2.6,<4.0
+
+# YOLOv8 HUD detector (VISION_YOLO_MODEL points at local HUD weights; blank disables YOLO).
+ultralytics>=8.3,<9.0

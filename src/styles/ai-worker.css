@@ -1,0 +1,330 @@
+/* Staff Console -> Platform Settings: Owner RunPod AI worker status card */
+
+.aiw-card {
+  position: relative;
+  margin: 0 0 18px;
+  padding: 18px 20px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(56, 189, 248, 0.08), transparent 55%),
+    linear-gradient(180deg, rgba(16, 20, 30, 0.94), rgba(9, 12, 19, 0.96));
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.32);
+  overflow: hidden;
+}
+
+.aiw-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: #64748b;
+}
+
+.aiw-card.aiw-state-awake::before {
+  background: #22c55e;
+}
+
+.aiw-card.aiw-state-sleeping::before {
+  background: #38bdf8;
+}
+
+.aiw-card.aiw-state-waking::before,
+.aiw-card.aiw-state-stopping::before {
+  background: #f59e0b;
+}
+
+.aiw-card.aiw-state-offline::before {
+  background: #f97316;
+}
+
+.aiw-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.aiw-title {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.aiw-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #8fa3bf;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+}
+
+.aiw-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.aiw-title-row h2 {
+  margin: 0;
+  font-family: 'Space Grotesk', 'Inter', sans-serif;
+  font-size: 20px;
+  font-weight: 600;
+  color: #f1f5f9;
+  letter-spacing: -0.01em;
+}
+
+.aiw-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.aiw-badge.is-awake {
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.aiw-badge.is-sleeping {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.aiw-badge.is-waking,
+.aiw-badge.is-stopping {
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.aiw-badge.is-offline {
+  color: #fdba74;
+  border-color: rgba(249, 115, 22, 0.42);
+  background: rgba(249, 115, 22, 0.12);
+}
+
+.aiw-badge.is-unconfigured,
+.aiw-badge.is-unknown {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+.aiw-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.05);
+}
+
+.aiw-badge.is-waking .aiw-dot,
+.aiw-badge.is-stopping .aiw-dot {
+  animation: aiw-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes aiw-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+}
+
+.aiw-copy {
+  margin: 8px 0 0;
+  max-width: 720px;
+  color: #9fb0c7;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.aiw-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.aiw-toggle {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.aiw-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 84px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #b6c4d8;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.aiw-toggle-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.075);
+  color: #f8fafc;
+}
+
+.aiw-toggle-btn.is-active {
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.32);
+}
+
+.aiw-card.aiw-state-awake .aiw-toggle-btn.is-active {
+  background: rgba(34, 197, 94, 0.16);
+  color: #dcfce7;
+  box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.35);
+}
+
+.aiw-toggle-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.aiw-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.aiw-demo-tag {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.aiw-alert,
+.aiw-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 12px 0 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.aiw-alert.is-error {
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  background: rgba(248, 113, 113, 0.1);
+  color: #fecaca;
+}
+
+.aiw-notice {
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.08);
+  color: #bae6fd;
+}
+
+.aiw-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 14px 0 0;
+  border-radius: 11px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.aiw-facts > div {
+  background: rgba(10, 14, 22, 0.92);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.aiw-facts dt {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 4px;
+  color: #8094ad;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.aiw-facts dd {
+  margin: 0;
+  color: #e2e8f0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.aiw-footnote {
+  margin: 12px 0 0;
+  color: #73869e;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+@media (max-width: 900px) {
+  .aiw-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .aiw-actions {
+    align-items: flex-start;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 560px) {
+  .aiw-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .aiw-title-row h2 {
+    font-size: 17px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aiw-badge.is-waking .aiw-dot,
+  .aiw-badge.is-stopping .aiw-dot {
+    animation: none;
+  }
+}

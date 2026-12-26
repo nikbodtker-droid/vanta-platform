@@ -1,0 +1,35 @@
+{
+  "name": "vanta-skill-arena",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "build": "tsc --noEmit && vite build",
+    "typecheck:edge": "tsc -p tsconfig.edge.json",
+    "test": "node --test tests/*.test.mjs",
+    "test:db": "node scripts/verify-twitch-migration.mjs",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "gen:catalog": "node scripts/gen-catalog-sql.mjs",
+    "check:catalog": "node scripts/gen-catalog-sql.mjs --check",
+    "test:db:ai-referee": "node scripts/verify-ai-referee-migration.mjs"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@supabase/supabase-js": "^2.121.0",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "supabase": "^3.8.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

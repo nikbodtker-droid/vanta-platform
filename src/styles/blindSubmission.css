@@ -1,0 +1,577 @@
+/* ==========================================================================
+   Module E — AI referee blind submission banner + 10-minute modal
+   ========================================================================== */
+
+.be-blind-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.1), rgba(244, 114, 182, 0.06));
+  color: #eef2f8;
+}
+
+.be-blind-banner > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.be-blind-eyebrow {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--cyan, #22d3ee);
+}
+
+.be-blind-banner strong { font-size: 14px; }
+.be-blind-banner span:last-child { font-size: 12px; color: rgba(238, 242, 248, 0.7); line-height: 1.45; }
+
+.blind-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(4, 6, 10, 0.74);
+  backdrop-filter: blur(6px);
+  overflow-y: auto;
+}
+
+.blind-modal {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+  padding: 20px 20px 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background:
+    radial-gradient(110% 120% at 0% 0%, rgba(34, 211, 238, 0.12), transparent 55%),
+    linear-gradient(180deg, #14161d, #0b0c11);
+  color: #f4f6fb;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+
+.blind-modal.is-won { border-color: rgba(52, 211, 153, 0.45); }
+.blind-modal.status-disputed { border-color: rgba(248, 113, 113, 0.45); }
+.blind-modal.status-tiebreaker_damage,
+.blind-modal.status-overtime_replay { border-color: rgba(251, 191, 36, 0.42); }
+
+.blind-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.blind-eyebrow {
+  display: block;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: #22d3ee;
+}
+
+.blind-modal-head h2 {
+  margin: 4px 0 2px;
+  font-size: 20px;
+  line-height: 1.18;
+  letter-spacing: -0.01em;
+}
+
+.blind-sub {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: rgba(244, 246, 251, 0.55);
+  text-transform: uppercase;
+}
+
+.blind-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f4f6fb;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.blind-close:hover { background: rgba(255, 255, 255, 0.12); }
+
+.blind-timer {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.09);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: #fcd34d;
+}
+
+.blind-timer strong { font-size: 22px; letter-spacing: 0.05em; font-variant-numeric: tabular-nums; color: #fde68a; }
+.blind-timer.is-urgent { border-color: rgba(248, 113, 113, 0.5); background: rgba(248, 113, 113, 0.12); color: #fca5a5; }
+.blind-timer.is-urgent strong { color: #fecaca; }
+
+.blind-alert {
+  margin: 10px 0 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.blind-alert.is-error { background: rgba(248, 113, 113, 0.14); border: 1px solid rgba(248, 113, 113, 0.4); color: #fecaca; }
+.blind-alert.is-ok { background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.35); color: #a7f3d0; }
+
+.blind-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.blind-copy {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: rgba(244, 246, 251, 0.8);
+}
+
+.blind-body .blind-copy { margin: 0; }
+
+.blind-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.blind-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.blind-field span {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(244, 246, 251, 0.62);
+}
+
+.blind-field input,
+.blind-field textarea {
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(6, 8, 12, 0.75);
+  color: #f4f6fb;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.blind-field textarea { font-size: 12.5px; font-weight: 500; resize: vertical; }
+.blind-field input:focus,
+.blind-field textarea:focus { border-color: #22d3ee; box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.18); }
+.blind-field input:disabled,
+.blind-field textarea:disabled { opacity: 0.6; }
+
+.blind-submit { width: 100%; justify-content: center; }
+
+.blind-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.blind-locked.is-muted { border-color: rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.035); }
+
+.blind-locked-badge {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: #6ee7b7;
+}
+
+.blind-locked-scores {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.blind-locked-scores > div {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(6, 8, 12, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.blind-locked-scores span {
+  display: block;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(244, 246, 251, 0.5);
+}
+
+.blind-locked-scores strong { display: block; margin-top: 2px; font-size: 18px; font-variant-numeric: tabular-nums; }
+.blind-locked p { margin: 0; font-size: 11.5px; line-height: 1.45; color: rgba(244, 246, 251, 0.72); }
+
+.blind-hidden-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px dashed rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.06);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #fde68a;
+}
+
+.blind-body-reveal { display: flex; flex-direction: column; gap: 12px; }
+
+.blind-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.blind-reveal-title {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: rgba(244, 246, 251, 0.55);
+}
+
+.blind-reveal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.blind-reveal-grid > div {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(6, 8, 12, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.blind-reveal-grid span {
+  display: block;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: rgba(244, 246, 251, 0.55);
+}
+
+.blind-reveal-grid strong { display: block; margin-top: 2px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.blind-reveal-grid small { display: block; margin-top: 2px; font-size: 10px; color: rgba(244, 246, 251, 0.5); }
+
+.blind-ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  background: rgba(34, 211, 238, 0.06);
+}
+
+.blind-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: #22d3ee;
+}
+
+.blind-ai-conf { color: #fde68a; }
+.blind-ai-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.blind-ai-rows > div {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(6, 8, 12, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.blind-ai-slot {
+  display: block;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: rgba(244, 246, 251, 0.55);
+}
+
+.blind-ai-slot.is-mine { color: #6ee7b7; }
+.blind-ai-rows b { display: block; margin-top: 2px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.blind-ai-rows small { display: block; margin-top: 1px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 9px; color: rgba(244, 246, 251, 0.5); }
+
+.blind-ai-damage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(6, 8, 12, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: rgba(244, 246, 251, 0.55);
+}
+
+.blind-ai-damage b { color: #f4f6fb; font-size: 12px; }
+.blind-ai-damage small { margin-left: auto; color: #fde68a; }
+
+.blind-prev-round {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.035);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: rgba(244, 246, 251, 0.78);
+}
+
+.blind-replay-banner,
+.blind-dispute-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  background: rgba(251, 191, 36, 0.08);
+  font-size: 16px;
+}
+
+.blind-replay-banner strong,
+.blind-dispute-banner strong { display: block; font-size: 13.5px; color: #fde68a; }
+.blind-replay-banner p,
+.blind-dispute-banner p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: rgba(244, 246, 251, 0.78); }
+
+.blind-dispute-banner { border-color: rgba(248, 113, 113, 0.42); background: rgba(248, 113, 113, 0.09); }
+.blind-dispute-banner strong { color: #fecaca; }
+
+.blind-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(244, 246, 251, 0.78);
+}
+
+.blind-case-id { margin: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; color: rgba(244, 246, 251, 0.6); }
+.blind-case-id code { color: #fca5a5; }
+
+.blind-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 14px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.1);
+  text-align: center;
+}
+
+.blind-result.is-loss { border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.08); }
+.blind-result-label { font-family: var(--font-mono, ui-monospace, monospace); font-size: 9px; letter-spacing: 0.16em; color: #6ee7b7; }
+.blind-result.is-loss .blind-result-label { color: #fca5a5; }
+.blind-result strong { font-size: 21px; line-height: 1.15; }
+.blind-result-rule { font-size: 11.5px; color: rgba(244, 246, 251, 0.68); }
+
+.blind-foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+
+.blind-dispute-btn {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.07);
+  color: #fca5a5;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.blind-dispute-btn:hover { background: rgba(248, 113, 113, 0.14); }
+.blind-dispute-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.blind-dispute-form { display: flex; flex-direction: column; gap: 9px; }
+.blind-dispute-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.blind-dispute-actions .btn { flex: 1; justify-content: center; }
+
+@media (max-width: 520px) {
+  .blind-modal-overlay { padding: 0; align-items: flex-end; }
+  .blind-modal {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 18px 18px 0 0;
+    padding: 16px 14px 14px;
+  }
+  .blind-modal-head h2 { font-size: 18px; }
+  .blind-reveal-grid,
+  .blind-ai-rows { grid-template-columns: 1fr; }
+}
+
+/* --------------------------------------------------------------------------
+   Three-stage AI match room timers: Timer #2 + Timer #3 dispute grace window
+   -------------------------------------------------------------------------- */
+.blind-modal.status-ai_auto_settled_grace { border-color: rgba(251, 191, 36, 0.5); }
+.blind-timer.is-grace {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.blind-grace-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 14px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(248, 113, 113, 0.09));
+  text-align: center;
+}
+.blind-grace-banner > span {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: #fcd34d;
+}
+.blind-grace-banner strong {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.blind-grace-banner small {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+  color: rgba(244, 246, 251, 0.7);
+}
+
+.blind-grace-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.blind-grace-actions small {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(244, 246, 251, 0.62);
+}
+.blind-dispute-btn.is-grace {
+  width: 100%;
+  min-height: 46px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(248, 113, 113, 0.85);
+  background: linear-gradient(135deg, #dc2626, #f97316);
+  color: #fff;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  box-shadow: 0 10px 26px rgba(220, 38, 38, 0.28);
+}
+.blind-dispute-btn.is-grace:hover { background: linear-gradient(135deg, #ef4444, #fb923c); }
+.blind-dispute-btn.is-grace:disabled { filter: grayscale(0.35); box-shadow: none; }
+
+.be-blind-banner.is-grace {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(248, 113, 113, 0.1));
+}
+.be-blind-banner .be-blind-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.be-blind-banner span.be-blind-ai-score {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #fde68a;
+  font-variant-numeric: tabular-nums;
+}
+.be-blind-clock {
+  margin-left: 7px;
+  font-style: normal;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #fde68a;
+  font-variant-numeric: tabular-nums;
+}
+.be-blind-banner .be-blind-dispute {
+  padding: 10px 16px;
+  border: 1px solid rgba(248, 113, 113, 0.85);
+  background: linear-gradient(135deg, #dc2626, #f97316);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  box-shadow: 0 10px 26px rgba(220, 38, 38, 0.28);
+}
+.be-blind-banner .be-blind-dispute:hover { filter: brightness(1.08); }
+.be-blind-banner .be-blind-dispute:disabled { opacity: 0.55; filter: none; box-shadow: none; }
+
+@media (max-width: 640px) {
+  .be-blind-banner .be-blind-actions { width: 100%; }
+  .be-blind-banner .be-blind-actions .btn { flex: 1; justify-content: center; }
+  .be-blind-clock { font-size: 15px; }
+  .be-blind-banner span.be-blind-ai-score { font-size: 13.5px; }
+}
