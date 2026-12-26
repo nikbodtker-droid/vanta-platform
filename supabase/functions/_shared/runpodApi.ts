@@ -1,5 +1,9 @@
 // RunPod REST API calls, pod health probes and the direct-worker fallback.
 import {
+  DEFAULT_MAX_PODS,
+  MATCHES_PER_POD,
+  POD_CONTAINER_DISK_GB,
+  POD_VOLUME_DISK_GB,
   defaultGetEnv,
   errorMessage,
   iso,
@@ -25,9 +29,34 @@ export function readRunpodConfig(getEnv: GetEnv = defaultGetEnv): RunpodConfig |
     ? explicitHealth.endsWith('/healthz')
       ? explicitHealth
       : `${explicitHealth.replace(/\/+$/, '')}/healthz`
-    : `https://${podId.toLowerCase()}-${workerPort}.proxy.runpod.net/healthz`;
+    : workerHealthUrl(podId, workerPort);
   const workerSecret = trim(getEnv('AI_WORKER_SECRET')) || undefined;
-  return { apiKey, podId, apiBaseUrl, healthUrl, workerSecret };
+  const maxRaw = Number.parseInt(trim(getEnv('RUNPOD_MAX_PODS')) || '', 10);
+  const maxPods = Number.isFinite(maxRaw) && maxRaw >= 1 ? Math.min(32, maxRaw) : DEFAULT_MAX_PODS;
+  const podTemplateId = trim(getEnv('RUNPOD_POD_TEMPLATE_ID')) || trim(getEnv('RUNPOD_TEMPLATE_ID')) || undefined;
+  const gpuTypeIds = (trim(getEnv('RUNPOD_GPU_TYPE_IDS')) || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return {
+    apiKey,
+    podId,
+    apiBaseUrl,
+    healthUrl,
+    workerSecret,
+    workerPort,
+    matchesPerPod: MATCHES_PER_POD,
+    maxPods,
+    containerDiskGb: POD_CONTAINER_DISK_GB,
+    volumeDiskGb: POD_VOLUME_DISK_GB,
+    ...(podTemplateId ? { podTemplateId } : {}),
+    ...(gpuTypeIds.length ? { gpuTypeIds } : {}),
+  };
+}
+
+/** RunPod proxy health URL for a pod id and worker port. */
+export function workerHealthUrl(podId: string, workerPort = '8000'): string {
+  return `https://${podId.toLowerCase()}-${workerPort}.proxy.runpod.net/healthz`;
 }
 
 /** Local PC / ngrok worker URL used when RunPod is not configured. */
@@ -110,7 +139,52 @@ async function getPod(cfg: RunpodConfig, fetchImpl: FetchLike) {
 }
 
 export async function podAction(cfg: RunpodConfig, action: 'start' | 'stop', fetchImpl: FetchLike) {
-  return runpodRequest(cfg, fetchImpl, 'POST', `/pods/${encodeURIComponent(cfg.podId)}/action`, { action });
+  return podActionForPod(cfg, cfg.podId, action, fetchImpl);
+}
+
+/** Start or stop a specific worker pod (primary or autoscaled pod). */
+export async function podActionForPod(
+  cfg: RunpodConfig,
+  podId: string,
+  action: 'start' | 'stop',
+  fetchImpl: FetchLike,
+) {
+  return runpodRequest(cfg, fetchImpl, 'POST', `/pods/${encodeURIComponent(podId)}/action`, { action });
+}
+
+/** Extract the RunPod pod id from a create response (`{id}` or `{pod:{id}}`). */
+export function extractPodId(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const obj = data as Record<string, unknown>;
+  const pod = obj.pod && typeof obj.pod === 'object' ? (obj.pod as Record<string, unknown>) : obj;
+  const id = pod.id;
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+}
+
+/** Create a scaled RunPod worker pod with 4 matches/pod, 15 GB container disk, 0 GB volume disk. */
+export async function createWorkerPod(
+  cfg: RunpodConfig,
+  fetchImpl: FetchLike,
+  opts: { name: string; env?: Record<string, string> },
+) {
+  if (!cfg.podTemplateId) {
+    return { ok: false, status: 0, data: null, error: 'RUNPOD template id is not configured.' };
+  }
+  const env: Record<string, string> = {
+    MAX_CONCURRENT_MATCHES: String(MATCHES_PER_POD),
+    ...(opts.env ?? {}),
+  };
+  const body: Record<string, unknown> = {
+    name: opts.name,
+    templateId: cfg.podTemplateId,
+    containerDiskInGb: POD_CONTAINER_DISK_GB,
+    volumeInGb: POD_VOLUME_DISK_GB,
+    gpuCount: 1,
+    ports: [`${cfg.workerPort}/http`],
+    env,
+  };
+  if (cfg.gpuTypeIds?.length) body.gpuTypeIds = cfg.gpuTypeIds;
+  return runpodRequest(cfg, fetchImpl, 'POST', '/pods', body);
 }
 
 export async function probeHealthUrl(

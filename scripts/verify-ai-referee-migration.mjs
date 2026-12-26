@@ -797,6 +797,47 @@ try {
     String(purgeDefault.rows[0]?.column_default ?? ''),
   );
 
+  // ---------- U. RunPod multi-pod registry + sticky match routes ----------
+  const podTable = await db.query(
+    `select relrowsecurity from pg_class where oid = 'public.ai_worker_pods'::regclass`,
+  );
+  ok('ai_worker_pods exists with RLS enabled', podTable.rows[0]?.relrowsecurity === true);
+  await expectError(
+    () => asUser('authenticated', OWNER, () => db.query(`select * from public.ai_worker_pods`)),
+    /permission denied/i,
+    'authenticated users cannot read ai_worker_pods directly',
+  );
+  const routeTable = await db.query(
+    `select relrowsecurity from pg_class where oid = 'public.ai_worker_match_routes'::regclass`,
+  );
+  ok('ai_worker_match_routes exists with RLS enabled', routeTable.rows[0]?.relrowsecurity === true);
+  await expectError(
+    () => asUser('authenticated', OWNER, () => db.query(`select * from public.ai_worker_match_routes`)),
+    /permission denied/i,
+    'authenticated users cannot read ai_worker_match_routes directly',
+  );
+  await asUser('service_role', null, async () => {
+    await db.query(
+      `insert into public.ai_worker_match_routes (match_id, target_base) values ('route_verify_1', 'https://pod-a-8000.proxy.runpod.net')`,
+    );
+    const first = (await db.query(`select target_base from public.ai_worker_match_routes where match_id = 'route_verify_1'`)).rows[0];
+    await db.query(
+      `insert into public.ai_worker_match_routes (match_id, target_base) values ('route_verify_1', 'https://pod-b-8000.proxy.runpod.net')
+       on conflict (match_id) do nothing`,
+    );
+    const kept = (await db.query(`select target_base from public.ai_worker_match_routes where match_id = 'route_verify_1'`)).rows[0];
+    await db.query(
+      `insert into public.ai_worker_match_routes (match_id, target_base) values ('route_verify_1', 'https://pod-b-8000.proxy.runpod.net')
+       on conflict (match_id) do update set target_base = excluded.target_base`,
+    );
+    const moved = (await db.query(`select target_base from public.ai_worker_match_routes where match_id = 'route_verify_1'`)).rows[0];
+    ok('service_role can claim, keep first-writer and move a sticky match route',
+      first?.target_base === 'https://pod-a-8000.proxy.runpod.net' &&
+        kept?.target_base === 'https://pod-a-8000.proxy.runpod.net' &&
+        moved?.target_base === 'https://pod-b-8000.proxy.runpod.net',
+      JSON.stringify({ first, kept, moved }));
+  });
+
   console.log(results.join('\n'));
   console.log(`\n${results.filter((r) => r.startsWith('PASS')).length} passed, ${failed} failed`);
   process.exitCode = failed > 0 ? 1 : 0;

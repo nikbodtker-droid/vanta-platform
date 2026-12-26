@@ -12,12 +12,10 @@ export const ACTIVE_SETTLEMENT_STATUSES = [
 
 export const IDLE_GRACE_SECONDS = 600;
 export const WAKE_LOCK_WINDOW_MS = 30_000;
-export const TERMINAL_MATCH_STATUSES = ['completed', 'voided', 'cancelled', 'expired'];
-
-export type AiWorkerState = 'awake' | 'sleeping' | 'waking' | 'stopping' | 'unknown' | 'unconfigured' | 'offline';
-export type AiWorkerProvider = 'runpod' | 'direct';
-export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-export type GetEnv = (name: string) => string | undefined;
+export const MATCHES_PER_POD = 4;
+export const POD_CONTAINER_DISK_GB = 15;
+export const POD_VOLUME_DISK_GB = 0;
+export const DEFAULT_MAX_PODS = 4;
 
 export interface RunpodConfig {
   apiKey: string;
@@ -26,7 +24,41 @@ export interface RunpodConfig {
   healthUrl: string;
   /** Shared secret sent as X-VANTA-WORKER-SECRET on worker health probes. */
   workerSecret?: string;
+  /** Worker HTTP port inside each pod (default 8000). */
+  workerPort: string;
+  /** Active matches per pod (always 4 = 8 streams). */
+  matchesPerPod: number;
+  /** Maximum pods including the primary pod. */
+  maxPods: number;
+  /** Container disk size for every pod in GB (15). */
+  containerDiskGb: number;
+  /** Volume disk size for every pod in GB (0). */
+  volumeDiskGb: number;
+  /** Optional RunPod template used to create extra pods (RUNPOD_POD_TEMPLATE_ID / RUNPOD_TEMPLATE_ID). */
+  podTemplateId?: string;
+  /** Optional GPU type ids for extra pods (RUNPOD_GPU_TYPE_IDS). */
+  gpuTypeIds?: string[];
 }
+
+export interface AiWorkerPodStatus {
+  id: string;
+  slot: number;
+  role: 'primary' | 'scale';
+  pod_id: string | null;
+  status: string;
+  health_url: string | null;
+  matches_per_pod: number;
+  container_disk_gb: number;
+  volume_disk_gb: number;
+  desired: boolean;
+  last_error: string | null;
+}
+export const TERMINAL_MATCH_STATUSES = ['completed', 'voided', 'cancelled', 'expired'];
+
+export type AiWorkerState = 'awake' | 'sleeping' | 'waking' | 'stopping' | 'unknown' | 'unconfigured' | 'offline';
+export type AiWorkerProvider = 'runpod' | 'direct';
+export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+export type GetEnv = (name: string) => string | undefined;
 
 export interface DirectWorkerConfig {
   url: string;
@@ -62,6 +94,17 @@ export interface PublicAiWorkerStatus {
   last_active_at: string | null;
   last_sleep_at: string | null;
   last_error: string | null;
+  /** Multi-pod autoscaler capacity fields. */
+  desired_pods: number;
+  active_pods: number;
+  total_capacity_matches: number;
+  matches_per_pod: number;
+  max_pods: number;
+  container_disk_gb: number;
+  volume_disk_gb: number;
+  autoscaling_enabled: boolean;
+  autoscaler_error: string | null;
+  pods: AiWorkerPodStatus[];
 }
 
 export interface ControllerRow {
@@ -233,6 +276,16 @@ export function publicStatus(row: ControllerRow | null, cfg: RunpodConfig | null
     last_active_at: row?.last_active_at ?? null,
     last_sleep_at: row?.last_sleep_at ?? null,
     last_error: row?.last_error ?? null,
+    desired_pods: cfg && active > 0 ? Math.min(cfg.maxPods, Math.max(1, Math.ceil(active / cfg.matchesPerPod))) : 0,
+    active_pods: 0,
+    total_capacity_matches: 0,
+    matches_per_pod: cfg?.matchesPerPod ?? MATCHES_PER_POD,
+    max_pods: cfg?.maxPods ?? DEFAULT_MAX_PODS,
+    container_disk_gb: cfg?.containerDiskGb ?? POD_CONTAINER_DISK_GB,
+    volume_disk_gb: cfg?.volumeDiskGb ?? POD_VOLUME_DISK_GB,
+    autoscaling_enabled: Boolean(cfg?.podTemplateId),
+    autoscaler_error: null,
+    pods: [],
   };
   if (!cfg) return base;
   const rawState = String(row?.observed_state ?? 'unknown');
@@ -268,5 +321,7 @@ export function publicStatus(row: ControllerRow | null, cfg: RunpodConfig | null
     hourly_cost_usd: sleeping ? 0 : null,
     idle_seconds: idleSeconds,
     grace_seconds_remaining: graceRemaining,
+    active_pods: awake ? 1 : 0,
+    total_capacity_matches: awake ? MATCHES_PER_POD : 0,
   };
 }

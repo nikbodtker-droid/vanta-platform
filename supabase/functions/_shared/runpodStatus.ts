@@ -14,6 +14,7 @@ import {
 } from './runpodCore.ts';
 import { getActiveMatchCount, patchRunPodState, readRow } from './runpodState.ts';
 import { inspectPod, probeHealthUrl, publicDirectStatus } from './runpodApi.ts';
+import { getWorkerPodsSummary, mergePodStatus } from './runpodAutoscaler.ts';
 
 /** Patch fields for reconcile status transitions (probe / stale health inspection). */
 export function reconcileInput(
@@ -36,7 +37,7 @@ export function reconcileInput(
   return base;
 }
 
-export async function statusInternal(
+async function statusPrimaryInternal(
   supabase: SupabaseClient,
   cfg: RunpodConfig | null,
   fetchImpl: FetchLike,
@@ -126,4 +127,22 @@ export async function statusInternal(
   }
 
   return publicStatus(row, cfg, nowMs);
+}
+
+export async function statusInternal(
+  supabase: SupabaseClient,
+  cfg: RunpodConfig | null,
+  fetchImpl: FetchLike,
+  nowMs: number,
+  opts: { probe: boolean; direct?: DirectWorkerConfig | null },
+): Promise<PublicAiWorkerStatus> {
+  const base = await statusPrimaryInternal(supabase, cfg, fetchImpl, nowMs, opts);
+  if (!cfg || base.direct) return base;
+  try {
+    const row = await readRow(supabase);
+    const summary = await getWorkerPodsSummary(supabase, cfg, base.active_matches, row);
+    return mergePodStatus(base, summary, cfg);
+  } catch {
+    return base;
+  }
 }

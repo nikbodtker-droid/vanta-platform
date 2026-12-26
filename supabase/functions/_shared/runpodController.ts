@@ -37,8 +37,13 @@ export {
   IDLE_GRACE_SECONDS,
   WAKE_LOCK_WINDOW_MS,
   TERMINAL_MATCH_STATUSES,
+  MATCHES_PER_POD,
+  POD_CONTAINER_DISK_GB,
+  POD_VOLUME_DISK_GB,
+  DEFAULT_MAX_PODS,
 } from './runpodCore.ts';
 export type {
+  AiWorkerPodStatus,
   AiWorkerProvider,
   AiWorkerState,
   ControllerRow,
@@ -56,3 +61,10 @@ export { readDirectWorkerConfig, readRunpodConfig } from './runpodApi.ts';
 export { patchRunPodState } from './runpodState.ts';
 export { ensurePodAwake, notifyRunpodAwake } from './runpodLifecycle.ts';
 export { handleRunpodController } from './runpodHttp.ts';
+export {
+  cleanupStaleMatchRoutes,
+  reconcileWorkerPods,
+  getWorkerPodsSummary,
+  mergePodStatus,
+  scaleInAllWorkerPods,
+} from './runpodAutoscaler.ts';

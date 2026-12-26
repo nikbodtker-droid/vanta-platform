@@ -3,15 +3,22 @@
   publish = "dist"
 
 # Netlify Edge Function `netlify/edge-functions/ai-worker-proxy.ts` proxies
-# /wager/*, /clip-review/*, /vision/*, /gatekeeper/*, /healthz and /health to
-# the AI worker and injects X-VANTA-WORKER-SECRET from server-side env vars.
+# /wager/*, /clip-review/*, /vision/*, /gatekeeper/*, /start-wager,
+# /stream/start, /healthz and /health to the AI worker and injects
+# X-VANTA-WORKER-SECRET from server-side env vars.
 # Authorization before injection:
 #   - GET /wager/{id}?view=spectator, GET /health(z), POST /vision/eventsub: public
 #   - /gatekeeper/*: any signed-in Supabase user
+#   - /start-wager, /stream/start, /wager/{id}/submit-scores, /lock-dispute:
+#     signed-in match participant, active staff, or service-role caller
 #   - /vision/* and /clip-review/*: active staff (owner / manager / support)
 # Set these in Netlify (Site configuration -> Environment variables), never as VITE_:
-#   AI_VISION_WORKER_URL=https://your-worker-host   (RunPod proxy URL or ngrok URL)
+#   AI_VISION_WORKER_URL=https://your-worker-host   (primary RunPod proxy URL or ngrok URL)
 #   AI_WORKER_SECRET=<same value as ai-referee/.env AI_WORKER_SECRET>
+#   SUPABASE_SERVICE_ROLE_KEY=<server-only Supabase service role key>  (read ai_worker_pods,
+#     store sticky match routes in ai_worker_match_routes, and route match start,
+#     watch, score submission, /vision, /clip-review and /gatekeeper work across
+#     scaled pods; without it the proxy stays on the primary worker only)
 # The proxy verifies Supabase tokens using the existing public project values:
 #   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY
 # (optional server-only aliases: SUPABASE_URL, SUPABASE_ANON_KEY).

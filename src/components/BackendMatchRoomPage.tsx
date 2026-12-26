@@ -32,6 +32,7 @@ import {
   type BlindSettlementView,
 } from '../lib/backend';
 import { AI_WAKING_LABEL, isAiWorkerWaking, useAiWorkerStatus } from '../lib/aiWorker';
+import { startAiMatchWorker } from '../lib/aiMatchFlow';
 import { formatDateTime, money, round2 } from '../lib/format';
 import { formatNameLabel } from '../lib/terminology';
 import { WinReceiptButton } from './WinReceiptButton';
@@ -189,6 +190,7 @@ export function BackendMatchRoomPage() {
   idRef.current = id;
   const busyRef = useRef(false);
   const vodRequestedRef = useRef<string | null>(null);
+  const aiStartDoneRef = useRef<string | null>(null);
 
   const loadMatch = useCallback(
     async (quiet = false) => {
@@ -236,6 +238,7 @@ export function BackendMatchRoomPage() {
     setBusy(null);
     busyRef.current = false;
     vodRequestedRef.current = null;
+    aiStartDoneRef.current = null;
     setJoinTeammate('');
     setMyScore('');
     setOppScore('');
@@ -388,9 +391,53 @@ export function BackendMatchRoomPage() {
     );
   };
 
+  // Live match start: ensure the RunPod AI referee is started through /start-wager.
+  // This effect is the single start owner: it runs when the room loads a live match
+  // and retries until the worker starts (or the game is unsupported by the AI worker).
+  useEffect(() => {
+    if (!match || !ready || !signedIn || !user?.id) return undefined;
+    if (match.status !== 'live') return undefined;
+    if (match.player1_id !== user.id && match.player2_id !== user.id) return undefined;
+    const key = `${match.id}:${match.match_started_at ?? ''}`;
+    if (aiStartDoneRef.current === key) return undefined;
+    let cancelled = false;
+    const ensureStarted = async () => {
+      if (aiStartDoneRef.current === key) return;
+      const result = await startAiMatchWorker(match);
+      const complete =
+        result.status === 'started' ||
+        result.status === 'already_started' ||
+        result.status === 'deferred' ||
+        (result.status === 'skipped' && result.reason === 'UNSUPPORTED_GAME');
+      if (!cancelled && complete) aiStartDoneRef.current = key;
+    };
+    void ensureStarted();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') void ensureStarted();
+    }, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // Match fields used by the start payload are stable once the match is live.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    match?.id,
+    match?.status,
+    match?.match_started_at,
+    match?.twitch_stream_p1,
+    match?.twitch_stream_p2,
+    match?.p1_twitch_username,
+    match?.p2_twitch_username,
+    ready,
+    signedIn,
+    user?.id,
+  ]);
+
   const handleReady = () =>
     runAction('ready', async () => {
       const result = await verifyLiveReady(id);
+      // The live-room effect starts the worker once the refreshed match row is live.
       setNotice(
         result.both_live
           ? 'Both players are live. Match started. Stream disconnect monitoring is active.'

@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import type { PrePlayOnboardingInput } from './prePlayOnboarding';
 import { notifyAiWorkerAwake } from './aiWorker';
+import { confirmAiMatchScore, reportAiMatchScore } from './aiMatchFlow';
 import { round2 } from './format';
 import { mapLiveWinReceipt, type WinReceipt } from './winReceipts';
 import { normalizeEmergencyControls, type CircuitBreakerKey } from './emergency';
@@ -2166,7 +2167,12 @@ export async function submitBlindScore(
     p_opp_score: oppScore,
   });
   if (error) rpcError(error);
-  return data as BlindSettlementView;
+  const view = data as BlindSettlementView;
+  // AI blind-settlement H2H rooms also report the player's score to the worker.
+  if (view?.match_type === 'H2H' && view.match_id) {
+    void reportAiMatchScore(view.match_id, myScore, oppScore).catch(() => undefined);
+  }
+  return view;
 }
 
 export async function submitBlindDamage(settlementId: string, damage: number): Promise<BlindSettlementView> {
@@ -2345,12 +2351,16 @@ export async function submitMatchScore(matchId: string, myScore: number, oppScor
     p_opp_score: oppScore,
   });
   if (error) rpcError(error);
+  // Best-effort, non-blocking AI referee score report through the same-origin worker proxy.
+  void reportAiMatchScore(matchId, myScore, oppScore).catch(() => undefined);
 }
 
 export async function confirmMatchScore(matchId: string): Promise<void> {
   const sb = client();
   const { error } = await sb.rpc('confirm_match_score', { p_match_id: matchId });
   if (error) rpcError(error);
+  // Best-effort, non-blocking: send the agreed score to the AI referee worker.
+  void confirmAiMatchScore(matchId).catch(() => undefined);
 }
 
 export async function disputeMatch(matchId: string, reason: string): Promise<void> {

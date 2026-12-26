@@ -17,6 +17,7 @@ import {
 import { ownerAudit, readRow } from './runpodState.ts';
 import { readDirectWorkerConfig, readRunpodConfig } from './runpodApi.ts';
 import { ensurePodAwake, sleepInternal } from './runpodLifecycle.ts';
+import { getWorkerPodsSummary, mergePodStatus, scaleInAllWorkerPods } from './runpodAutoscaler.ts';
 import { statusInternal } from './runpodStatus.ts';
 import { tickInternal } from './runpodTick.ts';
 
@@ -345,6 +346,15 @@ export async function handleRunpodController(
       }
       if (!result.ok) {
         return json({ error: 'RUNPOD_ACTION_FAILED', message: result.error ?? 'RunPod sleep failed.', status: result.status }, 502);
+      }
+      if (cfg) {
+        await scaleInAllWorkerPods(supabase, cfg, fetchImpl, nowMs);
+        try {
+          const summary = await getWorkerPodsSummary(supabase, cfg, 0);
+          result.status = mergePodStatus(result.status, summary, cfg);
+        } catch {
+          // Keep the primary sleep response even if the pod summary read fails.
+        }
       }
       return json({ ok: true, status: result.status });
     }

@@ -133,6 +133,22 @@ export function createFakeSupabase(seed = {}) {
       return { data: state.single ? clone(record) : [clone(record)], error: null };
     }
 
+    if (state.op === 'delete') {
+      calls.deletes.push({ table: state.table, filters: clone(state.filters) });
+      const failure = takeFailure(`${state.table}.delete`);
+      if (failure) return { data: null, error: failure };
+      const found = rows.filter((row) => state.filters.every((filter) => matchesFilter(row, filter)));
+      tables[state.table] = rows.filter((row) => !found.includes(row));
+      const shaped = state.select && state.select.trim() !== '*' ? found.map((row) => {
+        const out = {};
+        for (const column of state.select.split(',').map((part) => part.trim())) {
+          out[column] = row[column];
+        }
+        return out;
+      }) : found;
+      return { data: state.single ? clone(shaped[0] ?? null) : clone(shaped), error: null };
+    }
+
     return { data: null, error: { message: `fake-supabase: unsupported op ${state.op}` } };
   }
 

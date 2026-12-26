@@ -150,6 +150,8 @@ export default defineConfig(({ mode }) => {
     '/clip-review': refereeProxy,
     '/vision': refereeProxy,
     '/gatekeeper': refereeProxy,
+    '/start-wager': refereeProxy,
+    '/stream/start': refereeProxy,
     '/healthz': refereeProxy,
     '/health': refereeProxy,
   };

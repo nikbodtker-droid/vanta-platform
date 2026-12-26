@@ -100,7 +100,10 @@ Copy the `https://<id>.ngrok-free.app` URL. Connect it to the app:
    before it injects the worker secret. Public callers can only read
    `/wager/{id}?view=spectator` and `/health`; `/gatekeeper/*` requires any
    signed-in user and `/vision/*` + `/clip-review/*` require active staff
-   (`owner`, `manager`, `support`).
+   (`owner`, `manager`, `support`). Match start, watch and score routes require a
+   signed-in match participant, active staff or service-role caller. Add
+   server-only `SUPABASE_SERVICE_ROLE_KEY` so the same Edge Function can read the
+   live pod registry, store sticky routes and route work across scaled workers.
 
 **Verify from Windows (must include the header):**
 
@@ -152,6 +155,51 @@ env vars) to the pod environment. The image healthcheck calls `/healthz` with
 `X-VANTA-WORKER-SECRET`. The controller's `RUNPOD_WORKER_HEALTH_URL` /
 `AI_VISION_WORKER_URL` health probes also send the Supabase secret
 `AI_WORKER_SECRET`.
+
+### RunPod production capacity and template settings
+
+- **Capacity:** 1 worker container handles 4 concurrent 1v1 matches = 8 Twitch
+  streams. Keep `MAX_CONCURRENT_MATCHES=4` (the default). `/health` reports
+  `available_match_slots`; extra requests get `queue_full_manual_review`.
+- **Container disk:** `15 GB` (OS, Python packages, OCR/YOLO models and proof
+  frames).
+- **Volume disk:** `0 GB` (no persistent volume; proofs are uploaded to
+  Supabase Storage and cleaned after `RETENTION_DAYS`).
+- **Scaling:** `runpod-controller` runs a multi-pod autoscaler on its 2-minute
+  tick. Desired pods = `active > 0 ? min(RUNPOD_MAX_PODS, ceil(active / 4)) : 0`
+  (default `RUNPOD_MAX_PODS=4`). The primary `RUNPOD_POD_ID` pod handles 4 matches
+  (8 streams); extra pods are created from `RUNPOD_POD_TEMPLATE_ID` with
+  `MAX_CONCURRENT_MATCHES=4`, `containerDiskInGb=15`, `volumeInGb=0` and tracked in
+  `ai_worker_pods`. Surplus pods receive a RunPod stop action, and the Owner Force
+  Sleep action stops every scaled pod. Set `RUNPOD_GPU_TYPE_IDS` for optional GPU
+  type pinning. Without a template id, only the primary pod runs and the status
+  card reports the missing scale-out template.
+- **Request routing:** when the Netlify site has server-only
+  `SUPABASE_SERVICE_ROLE_KEY`, `ai-worker-proxy` reads `ai_worker_pods` and
+  `ai_worker_controller` (10-second cache) and distributes work across the awake
+  primary pod and every healthy scaled pod. `POST /start-wager` (and
+  `/stream/start`) sends the match to a live pod and, only after `accepted:true`,
+  stores the pod in the service-role-only `ai_worker_match_routes` table. A pod
+  that answers `accepted:false` (`queue_full_manual_review`) or cannot be reached
+  is skipped for the next live pod; no route is saved when every pod is full.
+  Public watch (`GET /wager/{id}?view=spectator`, canonical query only) and score
+  submission (`POST /wager/{id}/submit-scores`, `/lock-dispute`) read that same
+  sticky route, so they reach the pod that holds the in-memory wager. If a pod is
+  offline, returns 5xx or returns 404, reads and buffered score submissions retry
+  the other live pods and update the stored route. The autoscaler does not stop a
+  scaled pod that owns a sticky route updated in the last 2 hours. The 2-minute
+  controller tick deletes routes older than 24 hours, so the table stays bounded.
+  The live Match Room calls `/start-wager` once, after the row is live, and calls
+  `/wager/{id}/submit-scores` after a player reports and after the opponent
+  confirms the score (best effort and non-blocking; a worker outage never blocks
+  match actions). Start is limited to games whose result metrics the stream worker
+  can verify (Warzone, Fortnite, Apex, Halo, R6, NBA 2K, Tekken, Street Fighter);
+  other titles skip AI start and use the standard score flow. Start uses each
+  captain's linked in-game gamertag from `profiles.linked_gamertags`.
+  Vision sessions stay sticky by session id; `/gatekeeper/*` and `/clip-review/*`
+  rotate across pods. Without the service role key, the proxy uses only
+  `AI_VISION_WORKER_URL` (primary) and keeps sticky routes in memory.
+
 
 ### Twitch Helix token auto-manager
 
@@ -214,7 +262,7 @@ When neither reader is available, `GET /clip-review/health` reports
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MAX_CONCURRENT_MATCHES` | `10` | Active AI workers allowed; further matches get `queue_full_manual_review` |
+| `MAX_CONCURRENT_MATCHES` | `4` | Active 1v1 matches per pod (8 streams); further matches get `queue_full_manual_review` |
 | `PROOFS_DIR` | `./proofs` | Root folder for proof screenshots |
 | `RETENTION_DAYS` | `7` | Cleanup age threshold |
 | `CLEANUP_INTERVAL_HOURS` | `6` | Cleanup loop interval |

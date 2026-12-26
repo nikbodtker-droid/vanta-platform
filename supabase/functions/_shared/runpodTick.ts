@@ -22,6 +22,7 @@ import { getActiveMatchCount, patchRunPodState, readRow } from './runpodState.ts
 import { inspectPod } from './runpodApi.ts';
 import { reconcileInput } from './runpodStatus.ts';
 import { ensurePodAwake, stopPodAndPatch } from './runpodLifecycle.ts';
+import { cleanupStaleMatchRoutes, reconcileWorkerPods, mergePodStatus } from './runpodAutoscaler.ts';
 
 function tickWakeSource(value: string | null): WakeRequestInput['source'] {
   return ['h2h', 'tournament', 'sandbox', 'match_start', 'manual', 'auto_active_matches'].includes(value ?? '')
@@ -72,7 +73,7 @@ function tickFromEnsure(
   };
 }
 
-export async function tickInternal(
+async function tickPrimaryInternal(
   supabase: SupabaseClient,
   cfg: RunpodConfig | null,
   fetchImpl: FetchLike,
@@ -227,4 +228,41 @@ export async function tickInternal(
     }),
   );
   return { action: 'idle_wait', active_matches: active, status: publicStatus(patched.row, cfg, nowMs) };
+}
+
+export async function tickInternal(
+  supabase: SupabaseClient,
+  cfg: RunpodConfig | null,
+  fetchImpl: FetchLike,
+  nowMs: number,
+  getEnv: GetEnv,
+): Promise<TickResult> {
+  let routeCleanupError: string | null = null;
+  try {
+    await cleanupStaleMatchRoutes(supabase, nowMs);
+  } catch (error) {
+    routeCleanupError = errorMessage(error);
+  }
+  const withCleanup = (tick: TickResult): TickResult =>
+    routeCleanupError
+      ? { ...tick, status: { ...tick.status, autoscaler_error: tick.status.autoscaler_error ?? routeCleanupError } }
+      : tick;
+
+  const result = await tickPrimaryInternal(supabase, cfg, fetchImpl, nowMs, getEnv);
+  if (!cfg || result.action === 'unconfigured' || result.action === 'count_failed') {
+    return withCleanup(result);
+  }
+  try {
+    const row = await readRow(supabase);
+    const summary = await reconcileWorkerPods(supabase, cfg, fetchImpl, nowMs, result.active_matches, row);
+    return withCleanup({ ...result, status: mergePodStatus(result.status, summary, cfg) });
+  } catch (error) {
+    return withCleanup({
+      ...result,
+      status: {
+        ...result.status,
+        autoscaler_error: routeCleanupError ?? errorMessage(error),
+      },
+    });
+  }
 }
