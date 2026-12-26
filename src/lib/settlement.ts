@@ -21,6 +21,7 @@ import { applyOpponentSrDelta } from './penalties';
 import { settleH2hAffiliate, type AffiliateCreditNotice } from './affiliate';
 import { settleCreatorH2hCommission, type CreatorCreditNotice } from './creatorProgram';
 import { applyTeammateWalletDelta, captainEscrowAmount, teamSplitForTeam } from './teamMatch';
+import { addGrossWinTotals } from './walletLedger';
 
 export interface MatchSettlement {
   db: AppDatabase;
@@ -160,11 +161,22 @@ export function settleH2hMatch(
       const captainFee = round2(grossCaptain - teamSplit.captainPayout);
       const grossTeammate = round2(match.pot - grossCaptain);
       const teammateFee = round2(grossTeammate - teamSplit.teammatePayout);
-      wallet = { ...wallet, available: round2(wallet.available + teamSplit.captainPayout) };
+      wallet = addGrossWinTotals(
+        {
+          ...wallet,
+          available: round2(wallet.available + teamSplit.captainPayout),
+          ...(wallet.playableBalance !== undefined
+            ? { playableBalance: round2(wallet.playableBalance + teamSplit.captainPayout) }
+            : {}),
+        },
+        teamSplit.captainPayout,
+        now,
+      );
       newTransactions.push(
         {
           id: uid('tx'),
           type: 'winnings',
+          eventType: 'match_win',
           title: `2v2 team prize · ${game.shortName}`,
           detail: `vs ${opponent?.username ?? 'Opponent'} & ${team.opponentTeammateUsername ?? 'partner'} · ${myScore}–${oppScore} · Captain ${teamSplit.captainSharePct}% share of ${money(match.pot)} Total Prize Pool (${money(grossCaptain)}) paid to Available Cash after ${money(captainFee)} fee share · Teammate ${team.teammateUsername} ${teamSplit.teammateSharePct}% share ${money(teamSplit.teammatePayout)} net paid to teammate wallet`,
           amount: grossCaptain,
@@ -175,6 +187,7 @@ export function settleH2hMatch(
         {
           id: uid('tx'),
           type: 'fee',
+          eventType: 'platform_fee',
           title: `${pctLabel(db.settings.h2hFeePct)} platform software fee`,
           detail: `${game.name} 2v2 Total Prize Pool · ${money(match.pot)} · Captain ${teamSplit.captainSharePct}% fee share ${money(captainFee)}`,
           amount: -captainFee,
@@ -187,6 +200,7 @@ export function settleH2hMatch(
           {
             id: uid('tx'),
             type: 'winnings',
+            eventType: 'match_win',
             title: `2v2 teammate prize · ${game.shortName}`,
             detail: `Teammate ${team.teammateUsername} · ${teamSplit.teammateSharePct}% share of ${money(match.pot)} Total Prize Pool (${money(grossTeammate)}) · ${money(teamSplit.teammatePayout)} net after ${money(teammateFee)} fee share credited to teammate wallet`,
             amount: grossTeammate,
@@ -198,6 +212,7 @@ export function settleH2hMatch(
           {
             id: uid('tx'),
             type: 'fee',
+            eventType: 'platform_fee',
             title: `${pctLabel(db.settings.h2hFeePct)} platform software fee`,
             detail: `${game.name} 2v2 Total Prize Pool · ${money(match.pot)} · Teammate ${team.teammateUsername} ${teamSplit.teammateSharePct}% fee share ${money(teammateFee)}`,
             amount: -teammateFee,
@@ -209,11 +224,22 @@ export function settleH2hMatch(
       }
     } else {
       // Prizes always go to withdrawable Available Cash.
-      wallet = { ...wallet, available: round2(wallet.available + match.netPayout) };
+      wallet = addGrossWinTotals(
+        {
+          ...wallet,
+          available: round2(wallet.available + match.netPayout),
+          ...(wallet.playableBalance !== undefined
+            ? { playableBalance: round2(wallet.playableBalance + match.netPayout) }
+            : {}),
+        },
+        match.netPayout,
+        now,
+      );
       newTransactions.push(
         {
           id: uid('tx'),
           type: 'winnings',
+          eventType: 'match_win',
           title: `Match prize · ${game.shortName}`,
           detail: `vs ${opponent?.username ?? 'Opponent'} · ${myScore}–${oppScore} · paid to Available Cash`,
           amount: match.pot,
@@ -224,6 +250,7 @@ export function settleH2hMatch(
         {
           id: uid('tx'),
           type: 'fee',
+          eventType: 'platform_fee',
           title: `${pctLabel(db.settings.h2hFeePct)} platform software fee`,
           detail: `${game.name} match prize pool · ${money(match.pot)}`,
           amount: -match.fee,

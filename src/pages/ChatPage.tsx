@@ -638,22 +638,6 @@ export function ChatPage() {
             Private match chat unlocks inside each match room and locks permanently when the match ends.
           </p>
         </div>
-        <div className="pc-hero-legend">
-          <div className="pc-legend-card public">
-            <span className="pc-legend-tag">
-              <Radio size={12} /> LAYER 1 · PUBLIC
-            </span>
-            <strong>Per-Game LFG Channels</strong>
-            <span>Open to all players · 3s slow mode · visible to staff</span>
-          </div>
-          <div className="pc-legend-card private">
-            <span className="pc-legend-tag">
-              <Lock size={12} /> LAYER 2 · PRIVATE
-            </span>
-            <strong>Match-Scoped Rooms</strong>
-            <span>Competing players + Admins only · locks when match ends</span>
-          </div>
-        </div>
       </div>
 
       <div className="pc-layout">

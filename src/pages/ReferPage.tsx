@@ -236,6 +236,7 @@ export function ReferPage() {
   const stdStats = affiliateEarningsSummary(db, now);
   const stdLedger = [...stdStats.credited, ...stdStats.blocked].sort((a, b) => b.createdAt - a.createdAt);
   const stdFriends = db.affiliate.friends;
+  const rosterCount = isCreator ? creatorReferrals.length : stdFriends.length;
   const stdLink = referralLink(db.affiliate.referralCode);
   const linkValue = isCreator && partner ? creatorLink(partner.code) : stdLink;
   const codeValue = isCreator && partner ? partner.code : db.affiliate.referralCode;
@@ -848,17 +849,17 @@ export function ReferPage() {
               </p>
             </div>
             <span className="ledger-count">
-              <Users size={13} /> {isCreator ? creatorReferrals.length : stdFriends.length} referred
+              <Users size={13} /> {rosterCount} referred
             </span>
           </div>
 
-          {(isCreator ? creatorReferrals.length : stdFriends.length) === 0 ? (
+          {rosterCount === 0 ? (
             <div className="refer-empty">
               <Users size={20} />{' '}
               {unlocked ? 'No referred players yet. Share your unlocked link to start earning.' : 'Your referral link is still locked at 10 / 10.'}
             </div>
           ) : (
-            <div className="refer-friends-grid">
+            <div className={`refer-friends-grid${rosterCount >= 4 ? ' is-row' : ''}`}>
               {isCreator
                 ? creatorReferrals.map((ref) => (
                     <article key={ref.id} className="refer-friend-card">

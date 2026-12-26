@@ -1,286 +1,490 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   BadgeCheck,
   Check,
-  Lock,
-  MapPin,
+  FileSignature,
   ShieldCheck,
-  Sparkles,
-  Zap,
+  UserRound,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { STATE_CODES, US_STATES } from '../data/games';
-import { pctLabel } from '../lib/fees';
+import { useBackend } from '../context/BackendContext';
+import { STATE_CODES } from '../data/games';
 import {
-  STATE_MODE_META,
-  VPN_BLOCK_MESSAGE,
-  paidModesFor,
-  stateBlockedMessage,
-  statePermissionFor,
-  stateSiteBlocked,
-} from '../lib/stateCompliance';
-import { Logo } from './Logo';
-import { RegionRestrictedGate } from './RegionRestrictedGate';
-import { Modal } from './ui';
-import heroArena from '../assets/hero-arena.jpg';
+  PAYOUT_BANK_MATCH_NOTICE,
+  fullLegalName,
+  needsPrePlayOnboarding,
+  validatePrePlayOnboarding,
+  validatePrePlayStepOne,
+  type PrePlayOnboardingInput,
+} from '../lib/prePlayOnboarding';
+import { Modal, ModalClose } from './ui';
+
+const STATE_OPTIONS = Object.entries(STATE_CODES).sort(([a], [b]) => a.localeCompare(b));
+
+function deriveNameParts(fullName: string): { first: string; last: string } {
+  const clean = fullName.trim().replace(/\s+/g, ' ');
+  if (!clean) return { first: '', last: '' };
+  const index = clean.lastIndexOf(' ');
+  if (index <= 0) return { first: clean, last: '' };
+  return { first: clean.slice(0, index), last: clean.slice(index + 1) };
+}
 
 export function OnboardingGate() {
-  const { db, completeOnboarding } = useApp();
-  const [ageConfirmed, setAgeConfirmed] = useState(false);
-  const [stateName, setStateName] = useState('');
+  const {
+    db,
+    ui,
+    closePrePlayOnboarding,
+    completePrePlayOnboarding,
+  } = useApp();
+  const backend = useBackend();
+  const live = backend.ready && backend.signedIn;
+  const liveProfile = live ? backend.profile : null;
+  const liveTerms = backend.terms;
+  const activeVersion = live
+    ? liveTerms?.version?.trim() || '1.0'
+    : db.settings.termsVersion?.trim() || '1.0';
+  const termsContent = live ? liveTerms?.content ?? '' : db.settings.termsContent ?? '';
+  const profileStatus = live
+    ? liveProfile
+    : {
+        onboarding_completed: db.profile.onboarding_completed,
+        accepted_terms_version: db.profile.accepted_terms_version,
+      };
+  const computedMode = needsPrePlayOnboarding(profileStatus, activeVersion);
+  const mode = ui.prePlayMode ?? computedMode ?? 'first';
+  const open = ui.prePlayOpen;
+
+  useEffect(() => {
+    if (open && computedMode === null) closePrePlayOnboarding();
+  }, [open, computedMode, closePrePlayOnboarding]);
+
+  const storedFullName = live
+    ? liveProfile?.verified_legal_name ||
+      [liveProfile?.legal_first_name, liveProfile?.legal_last_name].filter(Boolean).join(' ') ||
+      liveProfile?.display_name ||
+      liveProfile?.username ||
+      ''
+    : db.profile.verified_legal_name ||
+      [db.profile.legal_first_name, db.profile.legal_last_name].filter(Boolean).join(' ') ||
+      db.profile.legalName ||
+      db.profile.displayName ||
+      db.profile.username;
+  const derived = deriveNameParts(storedFullName);
+
+  const [step, setStep] = useState<1 | 2>(1);
+  const [displayName, setDisplayName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [legalFirstName, setLegalFirstName] = useState('');
+  const [legalLastName, setLegalLastName] = useState('');
+  const [street, setStreet] = useState('');
+  const [city, setCity] = useState('');
+  const [stateCode, setStateCode] = useState('');
+  const [zip, setZip] = useState('');
+  const [phone, setPhone] = useState('');
+  const [termsAgreed, setTermsAgreed] = useState(false);
+  const [signature, setSignature] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const open = !db.onboarding.completed;
-  const stateCode = stateName ? STATE_CODES[stateName] ?? null : null;
-  // Live per-state permissions (Owner-configurable): hard-blocked states cannot register at all.
-  const perm = stateCode ? statePermissionFor(db.stateCompliance, stateCode) : null;
-  const paidModes = perm ? paidModesFor(perm) : [];
-  const paidAllowed = paidModes.length > 0;
-  const blocked = perm ? stateSiteBlocked(perm) : false;
-  const freeOnly = Boolean(perm) && !paidAllowed && Boolean(perm?.freeTournaments);
-  const vpnActive = db.geolocation.simulation === 'VPN';
-  const canEnter = ageConfirmed && Boolean(stateName) && !blocked && !vpnActive;
-  const windowMins = db.rules.matchExpirationMins;
-  const windowHoursLabel = windowMins % 60 === 0 ? `${windowMins / 60} hours` : `${windowMins} minutes`;
-  const windowAdjective = windowMins % 60 === 0 ? `${windowMins / 60}-hour` : `${windowMins}-minute`;
-  const windowClock = `${String(Math.floor(windowMins / 60)).padStart(2, '0')}:${String(windowMins % 60).padStart(2, '0')}:00`;
+  const prefillKey = `${live ? liveProfile?.id ?? 'live' : db.profile.id}:${mode}:${activeVersion}:${open}`;
 
-  const handleSubmit = () => {
-    if (!ageConfirmed) {
-      setError('Confirm that you are 18 years of age or older.');
-      return;
+  useEffect(() => {
+    if (!open) return;
+    setStep(1);
+    setError('');
+    setSaving(false);
+    setTermsAgreed(false);
+    setSignature('');
+    if (live && liveProfile) {
+      setDisplayName(liveProfile.display_name || liveProfile.username || '');
+      setDateOfBirth(liveProfile.date_of_birth || '');
+      setLegalFirstName(liveProfile.legal_first_name || derived.first);
+      setLegalLastName(liveProfile.legal_last_name || derived.last);
+      setStreet(liveProfile.residential_address || '');
+      setCity(liveProfile.residential_city || '');
+      setStateCode(liveProfile.residential_state || '');
+      setZip(liveProfile.residential_zip || '');
+      setPhone(liveProfile.phone || '');
+    } else {
+      setDisplayName(db.profile.displayName || db.profile.username || '');
+      setDateOfBirth(db.profile.date_of_birth || '');
+      setLegalFirstName(db.profile.legal_first_name || derived.first);
+      setLegalLastName(db.profile.legal_last_name || derived.last);
+      setStreet(db.profile.residential_address || '');
+      setCity(db.profile.residential_city || '');
+      setStateCode(db.profile.residential_state || db.profile.stateCode || '');
+      setZip(db.profile.residential_zip || '');
+      setPhone(db.profile.phone || '');
     }
-    if (!stateName || !stateCode) {
-      setError('Select your state of residence.');
-      return;
-    }
-    if (blocked) {
-      setError(stateBlockedMessage(stateName));
-      return;
-    }
-    if (vpnActive) {
-      setError(VPN_BLOCK_MESSAGE);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillKey]);
+
+  const input: PrePlayOnboardingInput = useMemo(
+    () => ({
+      displayName,
+      dateOfBirth,
+      legalFirstName: legalFirstName || derived.first,
+      legalLastName: legalLastName || derived.last,
+      street,
+      city,
+      state: stateCode,
+      zip,
+      phone,
+      termsAgreed,
+      signature,
+    }),
+    [displayName, dateOfBirth, legalFirstName, legalLastName, street, city, stateCode, zip, phone, termsAgreed, signature, derived.first, derived.last],
+  );
+
+  const handleNext = () => {
+    const validation = validatePrePlayStepOne(input);
+    if (validation) {
+      setError(validation);
       return;
     }
     setError('');
-    completeOnboarding(stateCode);
+    setStep(2);
   };
 
-  // Hard site-wide block: selecting a Region Restricted state (every mode OFF) shows the
-  // full-screen Region Restricted notice instead of the registration form — no signup possible.
-  if (open && blocked && stateName) {
-    return (
-      <RegionRestrictedGate
-        override={{ name: stateName, code: stateCode }}
-        showOwnerAction={false}
-        onRetry={() => {
-          setStateName('');
-          setError('');
-        }}
-      />
-    );
-  }
+  const handleSubmit = async () => {
+    if (saving) return;
+    setError('');
+    if (!termsAgreed) {
+      setError('Review and agree to the Terms & Skill-Gaming Rules before continuing.');
+      return;
+    }
+    if (!signature.trim()) {
+      setError('Type your full legal name as your Electronic Signature.');
+      return;
+    }
+    const signedName = mode === 'updated' ? storedFullName : fullLegalName(input);
+    if (signature.trim().replace(/\s+/g, ' ').toLowerCase() !== signedName.trim().replace(/\s+/g, ' ').toLowerCase()) {
+      setError('Your Electronic Signature must match your verified legal first and last name.');
+      return;
+    }
+    if (mode === 'first') {
+      const validation = validatePrePlayOnboarding(input, activeVersion);
+      if (validation) {
+        setError(validation);
+        return;
+      }
+    }
+    setSaving(true);
+    const result = await completePrePlayOnboarding({
+      ...input,
+      legalFirstName: input.legalFirstName.trim() || derived.first,
+      legalLastName: input.legalLastName.trim() || derived.last,
+      signature: signature.trim(),
+    });
+    setSaving(false);
+    if (!result.ok) {
+      setError(result.error ?? 'Could not save your onboarding record. Try again.');
+    }
+  };
+
+  const isUpdated = mode === 'updated';
+  const title = isUpdated
+    ? `Updated Terms & Skill-Gaming Rules (v${activeVersion})`
+    : '2-Step Pre-Play Onboarding';
 
   return (
     <Modal
       open={open}
-      onClose={() => undefined}
-      size="xl"
-      dismissible={false}
-      className="onboarding-modal"
-      labelledBy="onboarding-title"
+      onClose={closePrePlayOnboarding}
+      size="lg"
+      dismissible
+      className="onboarding-modal preplay-modal"
+      labelledBy="preplay-title"
     >
-      <div className="onboarding-grid">
-        <div className="onboarding-visual" style={{ backgroundImage: `url(${heroArena})` }}>
-          <div className="onboarding-visual-shade" />
-          <div className="onboarding-visual-content">
-            <Logo asLink={false} />
-            <div className="onboarding-copy">
-              <span className="eyebrow">
-                <span className="live-dot" /> COMPLIANCE GATE // FIRST VISIT
-              </span>
-              <h2>ENTER THE NEXT ERA OF COMPETITION.</h2>
-              <p>
-                Cash Head-to-Head matches and stacked tournaments for the games you already
-                dominate. Your skill. Your rules. Your prize.
-              </p>
-            </div>
-            <ul className="onboarding-perks">
-              <li>
-                <span className="perk-icon">
-                  <Zap size={15} />
-                </span>
-                Instant H2H from $5 with skill-balanced matchmaking
-              </li>
-              <li>
-                <span className="perk-icon">
-                  <ShieldCheck size={15} />
-                </span>
-                {pctLabel(db.settings.h2hFeePct)} head-to-head platform fee. No hidden cuts on prize pools
-              </li>
-              <li>
-                <span className="perk-icon">
-                  <BadgeCheck size={15} />
-                </span>
-                ACH deposits via GoCardless. PayPal &amp; Venmo withdrawals
-              </li>
-            </ul>
-            <div className="onboarding-visual-foot">
-              <span>SEASON 07 · LIVE</span>
-              <span>2,645 PLAYERS IN QUEUE</span>
-            </div>
+      <div className="preplay-shell">
+        <div className="preplay-head">
+          <div>
+            <span className="eyebrow">
+              <ShieldCheck size={13} /> PRE-PLAY COMPLIANCE GATE // TERMS v{activeVersion}
+            </span>
+            <h2 id="preplay-title">{title}</h2>
+            <p className="onboarding-lead">
+              {isUpdated
+                ? 'The Owner has published updated Terms & Skill-Gaming Rules. Review the new version, check the agreement box, and re-enter your full legal name to e-sign before your next deposit, H2H match, or tournament entry.'
+                : step === 1
+                  ? 'Step 1 of 2 — Account & Age Verification. Lobby browsing and /watch live matches stay open; a completed onboarding and signed Terms are required before deposit, H2H play, or tournament entry.'
+                  : 'Step 2 of 2 — Verified Legal Identity & Electronic Signature. Your verified legal identity is used for payout compliance and is never shown publicly.'}
+            </p>
           </div>
+          <ModalClose onClose={closePrePlayOnboarding} />
         </div>
 
-        <div className="onboarding-form">
+        {!isUpdated && (
           <div className="onboarding-step">
             <span className="onboarding-step-dot" />
-            STEP 01 / 01 · ELIGIBILITY CHECK
+            {step === 1 ? 'STEP 01 / 02 · ACCOUNT & AGE VERIFICATION' : 'STEP 02 / 02 · VERIFIED LEGAL IDENTITY & E-SIGNATURE'}
           </div>
-          <h3 id="onboarding-title">Confirm you&apos;re cleared to play.</h3>
-          <p className="onboarding-lead">
-            State availability comes live from the Owner&apos;s State Permissions. Restricted states
-            are fully blocked until the Owner enables them, and location, timezone or network-region
-            spoofing fails the in-house eligibility check. This takes about five seconds.
-          </p>
+        )}
 
-          <label className={`age-check ${ageConfirmed ? 'checked' : ''}`}>
-            <input
-              type="checkbox"
-              checked={ageConfirmed}
-              onChange={(event) => {
-                setAgeConfirmed(event.target.checked);
-                setError('');
-              }}
-            />
-            <span className="custom-check" aria-hidden="true">
-              {ageConfirmed && <Check size={15} strokeWidth={3} />}
-            </span>
-            <span className="age-check-copy">
-              <strong>I confirm I am 18 years of age or older.</strong>
-              <span>Government-issued ID may be requested during withdrawal review.</span>
-            </span>
-          </label>
-
-          <div className="field-block">
-            <label htmlFor="onboarding-state" className="field-label">
-              <MapPin size={13} /> State of residence
-            </label>
-            <div className="select-wrap">
-              <select
-                id="onboarding-state"
-                className="field-select"
-                value={stateName}
+        {isUpdated ? (
+          <div className="preplay-form">
+            <div className="preplay-identity-note">
+              <UserRound size={15} />
+              <span>
+                Signing as verified legal name <strong>{storedFullName}</strong>
+              </span>
+            </div>
+          </div>
+        ) : step === 1 ? (
+          <div className="preplay-grid">
+            <label className="field-block">
+              <span className="field-label">Competitor Display Name</span>
+              <input
+                className="field-input"
+                type="text"
+                value={displayName}
+                maxLength={40}
+                autoComplete="nickname"
                 onChange={(event) => {
-                  setStateName(event.target.value);
+                  setDisplayName(event.target.value);
                   setError('');
                 }}
-              >
-                <option value="">Select your state</option>
-                {US_STATES.map((state) => {
-                  const code = STATE_CODES[state];
-                  const optionPerm = code ? statePermissionFor(db.stateCompliance, code) : null;
-                  const blockedOption = optionPerm ? stateSiteBlocked(optionPerm) : false;
-                  const freeOnlyOption =
-                    optionPerm && !blockedOption ? paidModesFor(optionPerm).length === 0 : false;
-                  return (
-                    <option key={state} value={state}>
-                      {state}
-                      {blockedOption ? ' — Region Restricted' : freeOnlyOption ? ' — Free ($0) tournaments only' : ''}
+                placeholder="How competitors see you in lobbies"
+              />
+            </label>
+            <label className="field-block">
+              <span className="field-label">Date of Birth (18+ required)</span>
+              <input
+                className="field-input"
+                type="date"
+                value={dateOfBirth}
+                max={new Date().toISOString().slice(0, 10)}
+                onChange={(event) => {
+                  setDateOfBirth(event.target.value);
+                  setError('');
+                }}
+              />
+            </label>
+            <p className="field-hint preplay-full">
+              <BadgeCheck size={14} /> You must be at least 18 years old to compete for cash prizes. Date of Birth is
+              validated before Step 2.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="preplay-grid">
+              <label className="field-block">
+                <span className="field-label">Verified Legal First Name</span>
+                <input
+                  className="field-input"
+                  type="text"
+                  value={legalFirstName}
+                  autoComplete="given-name"
+                  onChange={(event) => {
+                    setLegalFirstName(event.target.value);
+                    setError('');
+                  }}
+                />
+              </label>
+              <label className="field-block">
+                <span className="field-label">Verified Legal Last Name</span>
+                <input
+                  className="field-input"
+                  type="text"
+                  value={legalLastName}
+                  autoComplete="family-name"
+                  onChange={(event) => {
+                    setLegalLastName(event.target.value);
+                    setError('');
+                  }}
+                />
+              </label>
+              <label className="field-block preplay-full">
+                <span className="field-label">Residential Street Address</span>
+                <input
+                  className="field-input"
+                  type="text"
+                  value={street}
+                  autoComplete="street-address"
+                  onChange={(event) => {
+                    setStreet(event.target.value);
+                    setError('');
+                  }}
+                />
+              </label>
+              <label className="field-block">
+                <span className="field-label">City</span>
+                <input
+                  className="field-input"
+                  type="text"
+                  value={city}
+                  autoComplete="address-level2"
+                  onChange={(event) => {
+                    setCity(event.target.value);
+                    setError('');
+                  }}
+                />
+              </label>
+              <label className="field-block">
+                <span className="field-label">State</span>
+                <select
+                  className="field-input"
+                  value={stateCode}
+                  autoComplete="address-level1"
+                  onChange={(event) => {
+                    setStateCode(event.target.value);
+                    setError('');
+                  }}
+                >
+                  <option value="">Select state</option>
+                  {STATE_OPTIONS.map(([name, code]) => (
+                    <option key={code} value={code}>
+                      {name}
                     </option>
-                  );
-                })}
-              </select>
+                  ))}
+                </select>
+              </label>
+              <label className="field-block">
+                <span className="field-label">ZIP Code</span>
+                <input
+                  className="field-input"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={zip}
+                  autoComplete="postal-code"
+                  onChange={(event) => {
+                    setZip(event.target.value);
+                    setError('');
+                  }}
+                />
+              </label>
+              <label className="field-block">
+                <span className="field-label">Phone Number</span>
+                <input
+                  className="field-input"
+                  type="tel"
+                  value={phone}
+                  autoComplete="tel"
+                  onChange={(event) => {
+                    setPhone(event.target.value);
+                    setError('');
+                  }}
+                />
+              </label>
             </div>
-            {perm && paidAllowed && (
-              <div className="state-result ok">
-                <ShieldCheck size={16} />
-                <span>
-                  You&apos;re cleared for paid play in <strong>{stateName}</strong>. Enabled modes:{' '}
-                  {paidModes.map((key) => STATE_MODE_META[key].short).join(' · ')}
-                  {perm.freeTournaments ? ' · Free' : ''}.
-                </span>
-              </div>
-            )}
-            {freeOnly && (
-              <div className="state-result restricted">
-                <Lock size={16} />
-                <span>
-                  Paid cash play is currently restricted in <strong>{stateName}</strong>. You can
-                  create your account and enter free ($0) tournaments; paid deposits and paid
-                  entries stay locked after your login geolocation check.
-                </span>
-              </div>
-            )}
-            {blocked && (
-              <div className="state-result bad">
-                <AlertTriangle size={16} />
-                <span>
-                  <strong>Region Restricted.</strong> {stateBlockedMessage(stateName)}
-                </span>
-              </div>
-            )}
-            {vpnActive && (
-              <div className="state-result bad">
-                <AlertTriangle size={16} />
-                <span>
-                  <strong>VPN or Proxy Detected.</strong> {VPN_BLOCK_MESSAGE}
-                </span>
-              </div>
-            )}
+
+            <div className="preplay-notice" role="note">
+              <ShieldCheck size={16} />
+              <strong>{PAYOUT_BANK_MATCH_NOTICE}</strong>
+            </div>
+          </>
+        )}
+
+        {(isUpdated || step === 2) && (
+          <div className="preplay-terms-block">
+            <div className="preplay-terms-head">
+              <span className="eyebrow">
+                <FileSignature size={13} /> TERMS OF SERVICE &amp; SKILL-GAMING RULES · v{activeVersion}
+              </span>
+              <span className="preplay-terms-sub">Scroll to review</span>
+            </div>
+            <div className="preplay-terms-box" tabIndex={0} aria-label={`Terms & Skill-Gaming Rules version ${activeVersion}`}>
+              {termsContent.trim() ? (
+                <div className="preplay-terms-text">{termsContent}</div>
+              ) : (
+                <div className="preplay-terms-empty">
+                  <strong>Terms &amp; Skill-Gaming Rules text has not been published yet.</strong>
+                  <span>
+                    The platform Owner can paste the lawyer-drafted Terms in Staff Console → Terms &amp; Rules. No legal
+                    boilerplate is generated by VANTA.
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <label className={`age-check ${termsAgreed ? 'checked' : ''}`}>
+              <input
+                type="checkbox"
+                checked={termsAgreed}
+                onChange={(event) => {
+                  setTermsAgreed(event.target.checked);
+                  setError('');
+                }}
+              />
+              <span className="custom-check" aria-hidden="true">
+                {termsAgreed && <Check size={15} strokeWidth={3} />}
+              </span>
+              <span className="age-check-copy">
+                <strong>
+                  I have read and agree to the Terms of Service &amp; Skill-Gaming Rules v{activeVersion}.
+                </strong>
+                <span>I consent to use an electronic signature for this acceptance.</span>
+              </span>
+            </label>
+
+            <label className="field-block">
+              <span className="field-label">
+                <FileSignature size={13} /> Electronic Signature — type your full verified legal name
+              </span>
+              <input
+                className="field-input preplay-signature-input"
+                type="text"
+                value={signature}
+                autoComplete="off"
+                placeholder={isUpdated ? storedFullName : 'Full legal first and last name'}
+                onChange={(event) => {
+                  setSignature(event.target.value);
+                  setError('');
+                }}
+              />
+            </label>
             <p className="field-hint">
-              State permissions update live from the Owner&apos;s 50-state State Permissions table
-              (restricted states are OFF by default). Before paid play we run an in-house consent-based
-              check of your device location, timezone and network region header — processed in memory only.
+              Typing your full legal name and submitting creates an electronic signature record (signed legal name,
+              version, UTC timestamp, and IP address). The record is stored for compliance and is only visible to
+              authorized Staff in the Player Inspector.
             </p>
           </div>
+        )}
 
-          {error && (
-            <div className="form-error" role="alert">
-              <AlertTriangle size={15} />
-              {error}
-            </div>
+        {error && (
+          <div className="form-error" role="alert">
+            <AlertTriangle size={15} />
+            {error}
+          </div>
+        )}
+
+        <div className="preplay-actions">
+          {!isUpdated && step === 2 ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setStep(1);
+                setError('');
+              }}
+              disabled={saving}
+            >
+              <ArrowLeft size={15} /> Back
+            </button>
+          ) : (
+            <button type="button" className="btn btn-ghost" onClick={closePrePlayOnboarding} disabled={saving}>
+              Not now
+            </button>
           )}
-
-          <button
-            type="button"
-            className="btn btn-primary btn-lg onboarding-submit"
-            disabled={!canEnter}
-            onClick={handleSubmit}
-          >
-            <Sparkles size={17} />
-            Confirm &amp; Enter Arena
-            <ArrowRight size={17} />
-          </button>
-
-          <div className="onboarding-rules-note">
-            <strong>MATCH RULES SNAPSHOT</strong>
-            <p>
-              Matches must be played and a score reported within{' '}
-              <strong>
-                {windowHoursLabel} ({windowClock})
-              </strong>{' '}
-              of acceptance. If no score is submitted when the {windowAdjective} timer expires, both
-              players automatically receive a <strong>100% full refund</strong> ($0 fee).
-            </p>
-            <p>
-              When both players report or confirm the same score, funds release <strong>instantly</strong>{' '}
-              (and tournament winners advance immediately). Otherwise, the opponent has{' '}
-              <strong>{db.rules.scoreConfirmMins} minutes</strong> to confirm or dispute before the score
-              auto-confirms.
-            </p>
-          </div>
-
-          <p className="onboarding-legal">
-            By entering, you confirm you are 18+ and accept the Rules &amp; Fair Play. Skill-based
-            contests only. Play responsibly.
-          </p>
-          <div className="sandbox-note">
-            <span className="live-dot emerald" />
-            SANDBOX DEMO — no real money is charged or paid out.
-          </div>
+          {!isUpdated && step === 1 ? (
+            <button type="button" className="btn btn-primary" onClick={handleNext}>
+              Continue to Step 2 <ArrowRight size={15} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleSubmit()}
+              disabled={saving || !termsAgreed || !signature.trim()}
+            >
+              <FileSignature size={15} />
+              {saving ? 'Saving…' : isUpdated ? 'Re-Sign Updated Terms' : 'Complete Onboarding & E-Sign'}
+            </button>
+          )}
         </div>
       </div>
     </Modal>

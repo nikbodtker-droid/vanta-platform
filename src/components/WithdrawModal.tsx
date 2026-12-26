@@ -24,7 +24,7 @@ import {
 import { pctLabel } from '../lib/fees';
 import { backendErrorMessage, fetchWithdrawalQuote, type WithdrawalQuote } from '../lib/backend';
 import { formatDateTime, money, monthKey, round2 } from '../lib/format';
-import { w9RowFor } from '../lib/treasury';
+import { irsW9ThresholdOf, w9RowFor } from '../lib/treasury';
 import { creatorCommissionsCash, creatorPartnerForUser } from '../lib/creatorProgram';
 import { Modal, ModalClose, StepIndicator } from './ui';
 import { W9Form } from './W9Form';
@@ -169,23 +169,40 @@ export function WithdrawModal() {
   const tierName = db.membership.plan || plan.tierName || 'VIP Pass';
   // Live mode never shows demo limits/fees/allowance, and never reuses a quote for another amount.
   const showPolicyDetails = !liveMode || Boolean(currentQuote);
-  const MIN_WITHDRAWAL = liveMode ? (currentQuote?.minWithdrawal ?? 0) : settings.minWithdrawal;
   const EXTRA_WITHDRAWAL_FEE = liveMode ? (currentQuote?.extraWithdrawalFee ?? 0) : settings.extraWithdrawalFee;
   const fee = liveMode ? (currentQuote?.fee ?? 0) : effectiveWithdrawalFee(usedThisMonth, isVip, settings, plan);
   const allowance = liveMode ? (currentQuote ? currentQuote.allowance : 0) : freeWithdrawalsPerMonth(isVip, settings, plan);
   const freeRemaining = liveMode ? (currentQuote ? currentQuote.freeRemaining : 0) : freeWithdrawalsRemaining(usedThisMonth, isVip, settings, plan);
-  const available = liveMode ? (currentQuote?.availableBalance ?? wallet.available) : wallet.available;
+  // Withdrawals pull ONLY from withdrawable_balance (available / Available Cash).
+  const available = liveMode ? (currentQuote?.availableBalance ?? wallet.withdrawableBalance ?? wallet.available) : wallet.available;
   const playCredits = liveMode ? (currentQuote?.playCreditsBalance ?? wallet.playCredits) : wallet.playCredits;
+  const unplayedDepositBalance = liveMode ? (liveWallet?.unplayedDeposit ?? 0) : (wallet.unplayedDeposit ?? 0);
+  const playableBalance = liveMode
+    ? (liveWallet?.playableBalance ?? round2(unplayedDepositBalance + playCredits + available))
+    : (wallet.playableBalance ?? round2((wallet.unplayedDeposit ?? 0) + wallet.playCredits + wallet.available));
   const net = liveMode ? (currentQuote ? Math.max(0, currentQuote.net) : 0) : round2(Math.max(0, amount - fee));
   const liveTermsReady = !liveMode || Boolean(currentQuote && !quoteLoading && !quoteError);
   const liveAccountHolder = (quote: WithdrawalQuote | null) =>
     quote?.legalName || backend.profile?.display_name || backend.profile?.username || 'Your profile name';
   const accountHolder = liveMode ? liveAccountHolder(currentQuote) : db.profile.legalName;
 
-  // W-9 gate: reportable prizes/commissions at or above the threshold require a Form W-9
-  // before the next withdrawal can be approved. Live state comes from the server quote.
+  // W-9 gate: dynamic platform_settings.irs_w9_threshold. Live state comes from the server quote.
   const w9Row = w9RowFor(db, db.profile.id);
-  const w9Blocked = liveMode ? Boolean(currentQuote?.w9Required) : Boolean(w9Row?.payoutBlocked);
+  const irsThreshold = liveMode ? (currentQuote?.w9Threshold ?? irsW9ThresholdOf(db)) : irsW9ThresholdOf(db);
+  const warningThreshold = round2(irsThreshold * 0.8);
+  const annualNet = liveMode
+    ? (currentQuote?.netWinnings ?? liveWallet?.annualNetWinnings ?? 0)
+    : (w9Row?.netWinnings ?? wallet.annualNetWinnings ?? 0);
+  const w9Verified = liveMode
+    ? Boolean(currentQuote?.w9OnFile)
+    : Boolean(w9Row?.hasW9 || db.wallet.w9Status === 'verified');
+  const w9HardLock =
+    liveMode
+      ? Boolean(currentQuote?.w9Required) || (annualNet >= irsThreshold && !w9Verified)
+      : Boolean(w9Row?.payoutBlocked) || (annualNet >= irsThreshold && !w9Verified);
+  const w9EarlyWarning = !w9HardLock && annualNet >= warningThreshold && annualNet < irsThreshold;
+  const w9ProgressPct = irsThreshold > 0 ? Math.min(100, round2((annualNet / irsThreshold) * 100)) : 100;
+  const w9Blocked = w9HardLock;
   const creatorPartner = creatorPartnerForUser(db, db.profile.id);
   const liveCreatorPartner = liveMode ? backend.creatorPortal?.partner ?? null : null;
   const creatorCash = liveMode
@@ -207,18 +224,20 @@ export function WithdrawModal() {
   const destinationValid =
     method === 'paypal' ? isValidPayPal(destination) : isValidVenmo(destination);
   const amountValid =
-    hasValue && (!liveMode || Boolean(currentQuote)) && amount >= MIN_WITHDRAWAL && amount <= available && amount > fee;
+    hasValue && (!liveMode || Boolean(currentQuote)) && amount > 0 && amount <= available && amount > fee;
   const canContinue = amountValid && destinationValid && !w9Blocked && liveTermsReady;
 
   const amountMessage = !hasValue || (liveMode && !currentQuote)
     ? ''
-    : amount < MIN_WITHDRAWAL
-      ? `Minimum withdrawal is ${money(MIN_WITHDRAWAL)}.`
+    : amount <= 0
+      ? 'Enter a withdrawal amount greater than $0.00.'
       : amount > available
         ? playCredits > 0
           ? `Amount exceeds your Available Cash of ${money(available)}. Play Credits (${money(playCredits)}) are non-withdrawable and cannot be withdrawn.`
           : `Amount exceeds your Available Cash of ${money(available)}.`
-        : '';
+        : fee > 0 && amount <= fee
+          ? `Amount must be greater than the ${money(fee)} withdrawal fee.`
+          : '';
 
   const destinationMessage =
     destination.trim() === ''
@@ -236,6 +255,10 @@ export function WithdrawModal() {
   };
 
   const goReview = () => {
+    if (w9Blocked) {
+      setError('Form W-9 required before your next withdrawal can be submitted.');
+      return;
+    }
     if (liveMode && (!liveTermsReady || !currentQuote)) {
       setError(quoteError || 'Loading current withdrawal terms from the server. Try again in a moment.');
       return;
@@ -256,6 +279,11 @@ export function WithdrawModal() {
 
   const handleSubmit = async () => {
     if (submitting) return;
+    if (w9Blocked) {
+      setError('Form W-9 required before your next withdrawal can be submitted.');
+      setStep(0);
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
@@ -292,10 +320,9 @@ export function WithdrawModal() {
           fresh.net !== quoted.net ||
           fresh.allowance !== quoted.allowance ||
           fresh.freeRemaining !== quoted.freeRemaining ||
-          fresh.minWithdrawal !== quoted.minWithdrawal ||
           fresh.extraWithdrawalFee !== quoted.extraWithdrawalFee ||
           fresh.availableBalance < request.amount ||
-          request.amount < fresh.minWithdrawal
+          request.amount <= 0
         ) {
           setLiveQuote(fresh);
           setReviewSnapshot(null);
@@ -352,6 +379,68 @@ export function WithdrawModal() {
           <div className="withdraw-step">
             <div className="withdraw-grid">
               <div className="withdraw-left">
+                <div className="withdraw-balance-summary" aria-label="Withdrawal balance summary">
+                  <div>
+                    <span>Playable Balance</span>
+                    <strong>{money(playableBalance)}</strong>
+                  </div>
+                  <div>
+                    <span>Unplayed Deposit Balance (1x Playthrough Required)</span>
+                    <strong>{money(unplayedDepositBalance)}</strong>
+                  </div>
+                  <div>
+                    <span>Available to Withdraw</span>
+                    <strong className="emerald">{money(available)}</strong>
+                  </div>
+                </div>
+                <div className="w9-progress-card">
+                  <div className="fee-disclosure-head">
+                    <span className="eyebrow">IRS W-9 &amp; 1099 REPORTING PROGRESS</span>
+                    <span className={`badge ${w9Verified ? 'badge-cyan' : w9Blocked ? 'badge-crimson' : 'badge-amber'}`}>
+                      {w9Verified ? 'W-9 VERIFIED' : w9Blocked ? 'W-9 REQUIRED' : `${w9ProgressPct.toFixed(0)}% OF THRESHOLD`}
+                    </span>
+                  </div>
+                  <div className="w9-progress-labels">
+                    <span>Annual Net Winnings: <strong>{money(annualNet)}</strong></span>
+                    <span>IRS Threshold: <strong>{money(irsThreshold)}</strong></span>
+                  </div>
+                  <div
+                    className="w9-progress-track"
+                    role="progressbar"
+                    aria-label="IRS W-9 threshold progress"
+                    aria-valuemin={0}
+                    aria-valuemax={irsThreshold}
+                    aria-valuenow={annualNet}
+                  >
+                    <span
+                      className={w9Blocked ? 'danger' : w9EarlyWarning ? 'warning' : ''}
+                      style={{ width: `${w9ProgressPct}%` }}
+                    />
+                  </div>
+                  <div className="w9-progress-meta">
+                    <span>{Math.min(100, w9ProgressPct).toFixed(0)}% toward {money(irsThreshold)}</span>
+                    <span>80% early-warning trigger: {money(warningThreshold)}</span>
+                  </div>
+                  {w9EarlyWarning && (
+                    <div className="w9-early-warning" role="status">
+                      <ShieldAlert size={15} />
+                      <span>
+                        <strong>Early warning:</strong> your {new Date().getFullYear()} annual net winnings ({money(annualNet)})
+                        reached 80% of the {money(irsThreshold)} IRS W-9 reporting threshold. Submit your
+                        Electronic Form W-9 before reaching {money(irsThreshold)} to avoid a withdrawal lock.
+                      </span>
+                    </div>
+                  )}
+                  {w9Blocked && (
+                    <div className="w9-early-warning danger" role="alert">
+                      <ShieldAlert size={15} />
+                      <span>
+                        <strong>Withdrawal locked:</strong> annual net winnings reached the {money(irsThreshold)}
+                        IRS W-9 threshold and your W-9 status is not verified. Complete the Electronic Form W-9 below.
+                      </span>
+                    </div>
+                  )}
+                </div>
                 <div className="field-block">
                   <span className="field-label">Withdrawal amount</span>
                   <div className="money-input">
@@ -397,14 +486,14 @@ export function WithdrawModal() {
                     ))}
                     <span className="field-hint inline">
                       Available Cash {money(available)} ·{' '}
-                      {liveMode && !currentQuote ? 'Loading limits…' : `Min ${money(MIN_WITHDRAWAL)}`}
+                      {liveMode && !currentQuote ? 'Loading limits…' : 'Minimum $0.00 · any positive amount'}
                     </span>
                   </div>
                   {amountMessage && <p className="field-hint danger">{amountMessage}</p>}
                   <div className="withdraw-bucket-note">
                     <Info size={14} />
                     <span>
-                      Only <strong>Available Cash</strong> can be withdrawn via PayPal or Venmo.
+                      Only <strong>Available Cash</strong> can be withdrawn to your linked payout bank account.
                       {playCredits > 0 && (
                         <>
                           {' '}
@@ -486,9 +575,7 @@ export function WithdrawModal() {
                     <p className="field-hint danger">{destinationMessage}</p>
                   ) : (
                     <p className="field-hint">
-                      {method === 'paypal'
-                        ? 'Use the email linked to your PayPal account.'
-                        : 'Enter your Venmo handle starting with @, or the U.S. phone number on the account.'}
+                      Your linked payout bank account must match your verified legal name.
                     </p>
                   )}
                 </label>
@@ -498,10 +585,10 @@ export function WithdrawModal() {
                     <ShieldCheck size={18} />
                   </span>
                   <div>
-                    <strong>Withdrawal account name must match your account holder.</strong>
+                    <strong>Your linked payout bank account must match your verified legal name.</strong>
                     <span>
-                      {method === 'paypal' ? 'PayPal' : 'Venmo'} account holder:{' '}
-                      <b>{accountHolder}</b>. Mismatched names delay or block withdrawal.
+                      Verified payout account holder: <b>{accountHolder}</b>. Mismatched names delay or
+                      block withdrawal.
                     </span>
                   </div>
                 </div>
@@ -553,20 +640,24 @@ export function WithdrawModal() {
                       </strong>
                     </li>
                     <li>
+                      <span>Payout network</span>
+                      <strong>Payment Processor</strong>
+                    </li>
+                    <li>
                       <span>Request status after submit</span>
                       <strong>Pending Review</strong>
                     </li>
                   </ul>
                   <div className="policy-fee-now">
-                    <span>Fee for this withdrawal</span>
-                    <strong className={fee === 0 ? 'emerald' : 'amber'}>{money(fee)}</strong>
+                    <span>{fee === 0 ? 'Withdrawal Fee: $0.00 (Covered by VANTA)' : 'Withdrawal Fee'}</span>
+                    <strong className={fee === 0 ? 'emerald' : 'amber'}>{fee === 0 ? '$0.00' : money(fee)}</strong>
                   </div>
                   <p className="fee-note">
                     {freeRemaining === null
                       ? `${liveMode ? 'VIP Pass' : tierName} perk: unlimited free standard withdrawals — no withdrawal fee applies this month or any month.`
                       : fee === 0
-                        ? 'You are using one of your free standard withdrawals for this month.'
-                        : `Your free withdrawal allowance is used. A ${money(EXTRA_WITHDRAWAL_FEE)} fee applies to each additional withdrawal this month.`}
+                        ? 'You are using one of your free standard withdrawals for this month. VANTA covers the Payment Processor payout fee.'
+                        : `Your free withdrawal allowance is used. A ${money(EXTRA_WITHDRAWAL_FEE)} fee applies to each additional withdrawal this month; VANTA covers the Payment Processor payout fee.`}
                   </p>
                     </>
                   )}
@@ -682,7 +773,7 @@ export function WithdrawModal() {
                     <dd>{money(reviewAmount)}</dd>
                   </div>
                   <div>
-                    <dt>Withdrawal fee ({reviewFee === 0 ? 'free monthly' : 'additional this month'})</dt>
+                    <dt>Withdrawal Fee: {reviewFee === 0 ? '$0.00 (Covered by VANTA)' : money(reviewFee)}</dt>
                     <dd className={reviewFee === 0 ? 'emerald' : 'amber'}>{money(reviewFee)}</dd>
                   </div>
                   <div className="review-total">
@@ -746,10 +837,10 @@ export function WithdrawModal() {
                 onClick={() => {
                   void handleSubmit();
                 }}
-                disabled={submitting}
+                disabled={submitting || w9Blocked}
               >
                 <ArrowUpRight size={17} />
-                {submitting ? 'Submitting…' : 'Submit Withdrawal Request'}
+                {submitting ? 'Submitting…' : w9Blocked ? 'Form W-9 Required' : 'Submit Withdrawal Request'}
               </button>
             </div>
           </div>
@@ -796,8 +887,12 @@ export function WithdrawModal() {
                   <dd>{money(submitted.amount)}</dd>
                 </div>
                 <div>
-                  <dt>Withdrawal fee</dt>
-                  <dd>{money(submitted.fee)}</dd>
+                  <dt>Withdrawal Fee</dt>
+                  <dd>
+                    {submitted.fee === 0
+                      ? 'Withdrawal Fee: $0.00 (Covered by VANTA)'
+                      : money(submitted.fee)}
+                  </dd>
                 </div>
                 <div className="fee-total">
                   <dt>Net withdrawal</dt>

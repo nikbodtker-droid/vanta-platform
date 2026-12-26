@@ -219,20 +219,26 @@ Deno.serve(async (req) => {
         }
       }
 
-      const { data: wallet } = await supabase
-        .from('wallets')
-        .select('available_balance, pending_ach_balance')
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (wallet) {
-        await supabase
+      // request_deposit already credited unplayed_deposit_balance (playable, 1x playthrough)
+      // when the pending row was created, so settling that row must not credit again.
+      // Legacy externally initiated payments credit unplayed_deposit_balance here.
+      if (!settledPending) {
+        const { data: wallet } = await supabase
           .from('wallets')
-          .update({
-            pending_ach_balance: Math.max(0, Number(wallet.pending_ach_balance) - credit),
-            available_balance: Math.round((Number(wallet.available_balance) + credit) * 100) / 100,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('user_id', userId);
+          .select('unplayed_deposit_balance, pending_ach_balance')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (wallet) {
+          await supabase
+            .from('wallets')
+            .update({
+              pending_ach_balance: Math.max(0, Number(wallet.pending_ach_balance) - credit),
+              unplayed_deposit_balance:
+                Math.round((Number(wallet.unplayed_deposit_balance) + credit) * 100) / 100,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('user_id', userId);
+        }
       }
     }
 

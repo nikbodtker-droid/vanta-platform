@@ -12,6 +12,40 @@ import fortniteArt from '../assets/games/fortnite.jpg';
 import fcArt from '../assets/games/fc.jpg';
 import maddenArt from '../assets/games/madden.jpg';
 import nba2kArt from '../assets/games/nba2k.jpg';
+import mw4Art from '../assets/games/mw4.svg';
+import bo7Art from '../assets/games/bo7.svg';
+import bo6Art from '../assets/games/bo6.svg';
+import codLegacyArt from '../assets/games/cod-legacy.svg';
+import mlb26Art from '../assets/games/mlb26.svg';
+import mlb25Art from '../assets/games/mlb25.svg';
+import cfb27Art from '../assets/games/cfb27.svg';
+import nhl27Art from '../assets/games/nhl27.svg';
+import pga2k25Art from '../assets/games/pga2k25.svg';
+import ufc6Art from '../assets/games/ufc6.svg';
+import r6SiegeArt from '../assets/games/r6siege.svg';
+import haloInfiniteArt from '../assets/games/halo-infinite.svg';
+import gears5Art from '../assets/games/gears5.svg';
+import rogueCompanyArt from '../assets/games/rogue-company.svg';
+import arcRaidersArt from '../assets/games/arc-raiders.svg';
+import marvelRivalsArt from '../assets/games/marvel-rivals.svg';
+import overwatch2Art from '../assets/games/overwatch2.svg';
+import apexArt from '../assets/games/apex.svg';
+import pubgArt from '../assets/games/pubg.svg';
+import bf6Art from '../assets/games/bf6.svg';
+import rocketLeagueArt from '../assets/games/rocket-league.svg';
+import fallGuysArt from '../assets/games/fall-guys.svg';
+import mk1Art from '../assets/games/mk1.svg';
+import sf6Art from '../assets/games/sf6.svg';
+import tekken8Art from '../assets/games/tekken8.svg';
+import brawlhallaArt from '../assets/games/brawlhalla.svg';
+import valorantArt from '../assets/games/valorant.svg';
+import lolArt from '../assets/games/lol.svg';
+import codMobileArt from '../assets/games/cod-mobile.svg';
+import warzoneMobileArt from '../assets/games/warzone-mobile.svg';
+import pubgMobileArt from '../assets/games/pubg-mobile.svg';
+import clashRoyaleArt from '../assets/games/clash-royale.svg';
+import brawlStarsArt from '../assets/games/brawl-stars.svg';
+import eightBallPoolArt from '../assets/games/8ball-pool.svg';
 import { GAME_CATALOG } from './gameCatalog';
 
 export const FEE_RATE = 0.1;
@@ -21,7 +55,7 @@ export const ENTRY_AMOUNTS = [5, 10, 25, 50, 100] as const;
 export const ACH_FEE_RATE = 0.005;
 export const ACH_FEE_MAX = 5;
 export const MIN_DEPOSIT = 10;
-export const MIN_WITHDRAWAL = 10;
+export const MIN_WITHDRAWAL = 0;
 export const EXTRA_WITHDRAWAL_FEE = 1.5;
 export const NEW_PLAYER_THRESHOLD = 5;
 
@@ -37,11 +71,45 @@ export interface GameMeta {
 }
 
 const GAME_ART: Record<string, string> = {
+  mw4: mw4Art,
+  bo7: bo7Art,
+  bo6: bo6Art,
   warzone: warzoneArt,
-  fortnite: fortniteArt,
-  fc27: fcArt,
+  'cod-legacy': codLegacyArt,
+  mlb26: mlb26Art,
+  mlb25: mlb25Art,
   madden27: maddenArt,
+  cfb27: cfb27Art,
+  fc27: fcArt,
+  nhl27: nhl27Art,
   nba2k27: nba2kArt,
+  pga2k25: pga2k25Art,
+  ufc6: ufc6Art,
+  r6siege: r6SiegeArt,
+  'halo-infinite': haloInfiniteArt,
+  gears5: gears5Art,
+  'rogue-company': rogueCompanyArt,
+  'arc-raiders': arcRaidersArt,
+  'marvel-rivals': marvelRivalsArt,
+  overwatch2: overwatch2Art,
+  fortnite: fortniteArt,
+  apex: apexArt,
+  pubg: pubgArt,
+  bf6: bf6Art,
+  'rocket-league': rocketLeagueArt,
+  'fall-guys': fallGuysArt,
+  mk1: mk1Art,
+  sf6: sf6Art,
+  tekken8: tekken8Art,
+  brawlhalla: brawlhallaArt,
+  valorant: valorantArt,
+  lol: lolArt,
+  'cod-mobile': codMobileArt,
+  'warzone-mobile': warzoneMobileArt,
+  'pubg-mobile': pubgMobileArt,
+  'clash-royale': clashRoyaleArt,
+  'brawl-stars': brawlStarsArt,
+  '8ball-pool': eightBallPoolArt,
 };
 
 export const GAME_META: Record<GameId, GameMeta> = Object.fromEntries(

@@ -138,8 +138,10 @@ export function PayoutsModule() {
   const isHigh = (item: WithdrawalRequest) => item.amount > threshold;
   // W-9 gate: reportable players must have a Form W-9 on file before approval/release.
   const w9Tracker = buildW9Tracker(db);
+  const w9RowForItem = (item: WithdrawalRequest) =>
+    w9Tracker.find((entry) => entry.userId === resolveWithdrawalPlayerId(db, item)) ?? null;
   const w9BlockRow = (item: WithdrawalRequest) => {
-    const row = w9Tracker.find((entry) => entry.userId === resolveWithdrawalPlayerId(db, item));
+    const row = w9RowForItem(item);
     return row?.payoutBlocked ? row : null;
   };
 
@@ -348,6 +350,7 @@ export function PayoutsModule() {
               const playerId = resolveWithdrawalPlayerId(db, item);
               const mine = playerId === db.profile.id;
               const w9Block = w9BlockRow(item);
+              const w9Row = w9RowForItem(item);
               const creatorCash = creatorCommissionsCash(db, playerId);
               const ledger = computeWithdrawalLedgerCheck(db, item, now);
               const safetyLocks = computeWithdrawalSafetyLocks(db, item);
@@ -393,6 +396,11 @@ export function PayoutsModule() {
                         </span>
                       )}
                       {actionable && w9Block && <span className="adm-mini-tag danger">W-9 REQUIRED · APPROVAL BLOCKED</span>}
+                      {actionable && !w9Block && w9Row?.hasW9 && (
+                        <span className="adm-mini-tag emerald">
+                          <ShieldCheck size={11} /> W-9 VERIFIED · {money(w9Row.threshold)} THRESHOLD
+                        </span>
+                      )}
                       {actionable &&
                         safetyLocks.map((lock) => (
                           <span key={lock.code} className="adm-mini-tag danger adm-hard-lock-tag">

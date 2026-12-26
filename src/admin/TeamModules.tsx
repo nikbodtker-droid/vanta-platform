@@ -667,8 +667,8 @@ export function ComplianceModule() {
             <li>
               <Wallet size={15} />
               <span>
-                <strong>Wallet limits.</strong> Minimum deposit {money(db.settings.minDeposit)}, minimum withdrawal{' '}
-                {money(db.settings.minWithdrawal)} and high-dollar withdrawal approval above{' '}
+                <strong>Wallet limits.</strong> Minimum deposit {money(db.settings.minDeposit)}, no minimum
+                withdrawal (any positive amount up to Available Cash) and high-dollar withdrawal approval above{' '}
                 {money(db.settings.highDollarPayoutThreshold)} are configured by the Owner in Platform Settings.
               </span>
             </li>

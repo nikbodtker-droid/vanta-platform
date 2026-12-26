@@ -25,6 +25,7 @@ import { settleCreatorTournamentCommission } from './creatorProgram';
 import { duoPrizeSplit, refundLockedDuoPartnerShare } from './tournamentDuo';
 import { applyTeammateWalletDelta } from './teamMatch';
 import { isSportsGame } from './rulebooks';
+import { addGrossWinTotals } from './walletLedger';
 
 /* ------------------------------------------------------------------ */
 /* Rewards & prize helpers                                             */
@@ -462,11 +463,22 @@ function applyRewards(
         const prizeSource = `${slot.label} (${pctLabel(slot.pct * 100)} of ${money(finance.pool)} ${finance.mode === 'guaranteed' ? 'guaranteed ' : ''}pool)`;
         if (split && duo) {
           if (split.captainAmount > 0) {
-            wallet = { ...wallet, available: round2(wallet.available + split.captainAmount) };
+            wallet = addGrossWinTotals(
+              {
+                ...wallet,
+                available: round2(wallet.available + split.captainAmount),
+                ...(wallet.playableBalance !== undefined
+                  ? { playableBalance: round2(wallet.playableBalance + split.captainAmount) }
+                  : {}),
+              },
+              split.captainAmount,
+              now,
+            );
             txId = uid('txn');
             newTxs.push({
               id: txId,
               type: 'winnings',
+              eventType: 'match_win',
               title: `Tournament prize · ${tournament.title}`,
               detail: `${prizeSource} · Captain ${split.captainSharePct}% share (${money(split.teamAmount)}) — Available Cash · Teammate ${duo.teammateUsername} ${split.teammateSharePct}% share ${money(split.teammateAmount)} paid to teammate wallet`,
               amount: split.captainAmount,
@@ -487,6 +499,7 @@ function applyRewards(
             newTxs.push({
               id: teammateTxId,
               type: 'winnings',
+              eventType: 'match_win',
               title: `Tournament teammate prize · ${tournament.title}`,
               detail: `Teammate ${duo.teammateUsername} · ${prizeSource} · ${split.teammateSharePct}% share credited to teammate wallet`,
               amount: split.teammateAmount,
@@ -498,11 +511,22 @@ function applyRewards(
             });
           }
         } else {
-          wallet = { ...wallet, available: round2(wallet.available + slot.amount) };
+          wallet = addGrossWinTotals(
+            {
+              ...wallet,
+              available: round2(wallet.available + slot.amount),
+              ...(wallet.playableBalance !== undefined
+                ? { playableBalance: round2(wallet.playableBalance + slot.amount) }
+                : {}),
+            },
+            slot.amount,
+            now,
+          );
           txId = uid('txn');
           newTxs.push({
             id: txId,
             type: 'winnings',
+            eventType: 'match_win',
             title: `Tournament prize · ${tournament.title}`,
             detail: `${prizeSource} — Available Cash`,
             amount: slot.amount,

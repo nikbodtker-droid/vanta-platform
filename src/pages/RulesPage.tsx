@@ -77,7 +77,7 @@ const FAQS = [
   },
   {
     q: 'How do withdrawals work?',
-    a: 'You can withdraw to PayPal by email or Venmo by @username or U.S. phone number. The legal name on the PayPal or Venmo account must match your VANTA profile. Every month includes 1 free standard withdrawal ($0.00 fee). Each additional standard withdrawal that month costs $1.50. Standard withdrawals arrive in 1–5 business days after admin approval. Requests appear as Pending Review in your ledger until they are approved. Active VIPs get unlimited free standard withdrawals each month (or the Owner-configured VIP allowance). Play Credits are never withdrawable — only Available Cash can be withdrawn.',
+    a: 'You can withdraw from Available Balance to your linked payout bank account. Your linked payout bank account must match your verified legal name. Every month includes 1 free standard withdrawal ($0.00 fee). Each additional standard withdrawal that month costs $1.50. Standard withdrawals arrive in 1–5 business days after admin approval. Requests appear as Pending Review in your ledger until they are approved. Active VIPs get unlimited free standard withdrawals each month (or the Owner-configured VIP allowance). Play Credits are never withdrawable — only Available Cash can be withdrawn.',
   },
   {
     q: 'What are Play Credits, Available Cash and VIP cashback?',
@@ -483,10 +483,9 @@ export function RulesPage() {
                     <Wallet size={18} />
                   </span>
                   <span className="eyebrow">WITHDRAWALS</span>
-                  <h3>PayPal &amp; Venmo withdrawals</h3>
+                  <h3>Payout withdrawals</h3>
                   <p>
-                    Withdraw from Available Balance to PayPal (email) or Venmo (@username or U.S.
-                    phone number).
+                    Withdraw from Available Balance to your linked payout bank account.
                   </p>
                   <div className="rules-example">
                     <span>Free withdrawals every month</span>
@@ -499,8 +498,8 @@ export function RulesPage() {
                     <strong className="total">1–5 business days</strong>
                   </div>
                   <p className="rules-fine">
-                    The legal name on your PayPal or Venmo account must match your VANTA profile
-                    legal name. Requests sit in Pending Review until an admin approves the withdrawal.
+                    Your linked payout bank account must match your verified legal name. Requests
+                    sit in Pending Review until an admin approves the withdrawal.
                   </p>
                 </div>
               </div>
@@ -589,7 +588,7 @@ export function RulesPage() {
                     <strong>Get paid</strong>
                     <p>
                       Prizes post to Available Balance with a separate ledger line for the match
-                      prize and the {h2hPctLabel} platform software fee. Withdraw to PayPal or Venmo
+                      prize and the {h2hPctLabel} platform software fee. Withdraw to your linked payout bank account
                       from your wallet.
                     </p>
                   </div>

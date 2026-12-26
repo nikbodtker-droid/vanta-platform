@@ -33,7 +33,9 @@ export function EntryPaymentNote({
 }) {
   const { db } = useApp();
   const preview = spendPreview(db.wallet, amount);
-  const split: SpendSplit = fixedSplit ?? { playCredits: preview.playCredits, cash: preview.cash };
+  const split: SpendSplit =
+    fixedSplit ??
+    { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash };
   const free = amount <= 0;
   const shortfall = Math.max(0, round2(amount - split.playCredits - split.cash));
   const creditsPart = round2(split.playCredits);
@@ -52,7 +54,7 @@ export function EntryPaymentNote({
     <div className={`pay-note ${compact ? 'is-compact' : ''} ${shortfall > 0 ? 'is-short' : ''}`}>
       <div className="pay-note-head">
         <span className="pay-note-eyebrow">
-          <Coins size={13} /> PRIORITY SPEND · PLAY CREDITS FIRST
+          <Coins size={13} /> PRIORITY SPEND · UNPLAYED DEPOSIT FIRST · 1X PLAYTHROUGH
         </span>
         <span className="pay-note-total">{free ? 'FREE ENTRY' : money(amount)}</span>
       </div>
@@ -61,6 +63,18 @@ export function EntryPaymentNote({
 
       {!free && (
         <div className="pay-parts">
+          {round2(split.unplayedDeposit ?? 0) > 0 && (
+            <div className="pay-part credits">
+              <span className="pay-part-icon">
+                <Wallet size={15} />
+              </span>
+              <div className="pay-part-copy">
+                <strong>Unplayed Deposit</strong>
+                <em>Used first · 1x playthrough</em>
+              </div>
+              <strong className="pay-part-amount">−{money(round2(split.unplayedDeposit ?? 0))}</strong>
+            </div>
+          )}
           {creditsPart > 0 && (
             <div className="pay-part credits">
               <span className="pay-part-icon">

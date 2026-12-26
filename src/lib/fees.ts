@@ -11,11 +11,15 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   achFeePct: 0.5,
   achFeeCap: 5,
   minDeposit: 10,
-  minWithdrawal: 10,
+  minWithdrawal: 0,
   freeMonthlyWithdrawals: 1,
   extraWithdrawalFee: 1.5,
   maxDeposit: 5000,
   highDollarPayoutThreshold: 250,
+  irsW9Threshold: 2000,
+  termsVersion: '1.0',
+  termsContent: '',
+  termsUpdatedAt: null,
   emergency: {
     pauseEntries: false,
     pauseDeposits: false,
@@ -42,10 +46,28 @@ export function h2hNetPayout(pot: number, settings: PlatformSettings): number {
   return round2(pot - h2hFeeAmount(pot, settings));
 }
 
-/** GoCardless ACH fee: percentage of the deposit, capped at achFeeCap. */
-export function achDepositFee(amount: number, settings: PlatformSettings): number {
+/** Standard payment processor pass-through: 1.5% + $0.25, added on top at checkout. */
+export const PAYMENT_PROCESSOR_PCT = 1.5;
+export const PAYMENT_PROCESSOR_FIXED = 0.25;
+export const PAYMENT_PROCESSOR_LABEL = 'Payment Processor Fee (1.5% + $0.25 pass-through)';
+export const PAYMENT_PROCESSOR_NOTE =
+  'A standard 1.5% + $0.25 Payment Processor fee is added at checkout so 100% of your deposit goes directly into your playable wallet.';
+
+/** Total charged to the bank: round((deposit + $0.25) / (1 - 1.5%), 2). */
+export function paymentProcessorTotal(amount: number): number {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
-  return round2(Math.min(amount * (settings.achFeePct / 100), settings.achFeeCap));
+  return round2((amount + PAYMENT_PROCESSOR_FIXED) / (1 - PAYMENT_PROCESSOR_PCT / 100));
+}
+
+/** Processing fee = Total Bank Debit - Deposit Amount. */
+export function paymentProcessorFee(amount: number): number {
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  return round2(paymentProcessorTotal(amount) - amount);
+}
+
+/** Deposit processing fee. Kept provider-agnostic for existing callers. */
+export function achDepositFee(amount: number, _settings?: PlatformSettings): number {
+  return paymentProcessorFee(amount);
 }
 
 /** First `freeMonthlyWithdrawals` withdrawals each month are free. */

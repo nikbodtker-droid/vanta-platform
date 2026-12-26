@@ -794,6 +794,7 @@ export function HeadToHeadPage() {
       // Geolocation gate blocked the entry; the notice modal explains why.
       return;
     }
+    if (result.reason === 'onboarding') return;
     if (result.reason === 'blocked') {
       toast(result.blocked ?? 'Your account cannot accept matches right now.', 'warn');
       return;

@@ -95,7 +95,8 @@ export function SupabaseStatusBar() {
             (dev ? (
               <>
                 Not configured. Add <code>VITE_SUPABASE_URL</code> and{' '}
-                <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to <code>.env.local</code>.
+                <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> (or <code>VITE_SUPABASE_ANON_KEY</code>) to{' '}
+                <code>.env.local</code>.
               </>
             ) : (
               <>The backend is not configured.</>

@@ -23,7 +23,7 @@ import {
 import type { AccountKey } from '../types';
 import { formatDateTime, formatWinRate, money } from '../lib/format';
 import { bucketLabel } from '../lib/monetization';
-import { gamertagRequirement, linkedGamertagSource } from '../lib/gamertags';
+import { effectiveLinkedGamertags, gamertagRequirement, linkedGamertagSource } from '../lib/gamertags';
 import { pctLabel } from '../lib/fees';
 import { ACCOUNT_OPTIONS } from '../lib/platform';
 import { Avatar, CopyButton, ProgressBar, SrPill } from './ui';
@@ -99,13 +99,16 @@ export function ProfileDrawer() {
   const tierProgress = nextMeta
     ? Math.max(0, Math.min(100, ((profile.sr - tierMeta.min) / (nextMeta.min - tierMeta.min)) * 100))
     : 100;
-  // Show every linked ID plus every ID required by an active catalog title.
-  const accountKeys = ACCOUNT_OPTIONS.filter(
+  // Show every linked ID first, then every ID required by an active catalog title.
+  const linkedAccounts = effectiveLinkedGamertags(profile.linkedAccounts);
+  const linkedKeySet = new Set<AccountKey>(linkedAccounts.map((item) => item.key));
+  const linkedKeys = ACCOUNT_OPTIONS.filter((key) => linkedKeySet.has(key));
+  const unlinkedKeys = ACCOUNT_OPTIONS.filter(
     (key) =>
-      Boolean(linkedGamertagSource(profile, key)) ||
-      db.games.some((game) => game.gamertagType === key),
+      !linkedKeySet.has(key) && db.games.some((game) => game.gamertagType === key),
   );
-  const linkedCount = accountKeys.filter((key) => Boolean(linkedGamertagSource(profile, key))).length;
+  const accountKeys = [...linkedKeys, ...unlinkedKeys];
+  const linkedCount = linkedKeys.length;
   const isVip = db.membership.active;
   const plan = db.monetization;
   const tierName = plan.tierName || 'VIP Pass';
@@ -234,6 +237,16 @@ export function ProfileDrawer() {
                 </div>
               </div>
             </div>
+            {linkedAccounts.length > 0 && (
+              <div className="profile-linked-tags" aria-label="Linked gamertags">
+                {linkedAccounts.map((tag) => (
+                  <span key={tag.key} className="profile-linked-tag">
+                    <em>{tag.label}</em>
+                    <strong>{tag.value}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="tier-progress">
               <div className="tier-progress-top">
                 <span>
@@ -306,8 +319,8 @@ export function ProfileDrawer() {
             </div>
             <p className="inline-note">
               <Info size={14} />
-              PayPal and Venmo accounts must match this legal name. Withdrawals are reviewed before
-              payment.
+              Your linked payout bank account must match your verified legal name. Withdrawals are
+              reviewed before payment.
             </p>
           </section>
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -7,15 +7,20 @@ import {
   CheckCircle2,
   Clock,
   Crown,
+  Crosshair,
   ExternalLink,
   Gamepad2,
+  Hexagon,
+  Info,
   Lock,
   Pencil,
   Play,
   Radio,
+  RotateCcw,
   Save,
   ShieldCheck,
   Swords,
+  Target,
   Trophy,
   Tv,
   UserRound,
@@ -28,12 +33,17 @@ import { WinReceiptButton } from '../components/WinReceiptButton';
 import { TwitchConnectCard } from '../components/TwitchConnectCard';
 import { liveHistoryReceiptEligibility } from '../lib/winReceipts';
 import { PlayerMatchAlertsControl } from '../components/PlayerMatchAlerts';
-import { Avatar } from '../components/ui';
+import { Avatar, CopyButton, ProgressBar, SrPill } from '../components/ui';
 import { MOCK_PLAYERS, findPlayer } from '../data/seed';
+import { ACCOUNT_META, TIER_META, TIER_ORDER, getTier } from '../data/games';
 import { formatDateTime, formatWinRate, money } from '../lib/format';
+import { bucketLabel } from '../lib/monetization';
+import { pctLabel } from '../lib/fees';
+import { ACCOUNT_OPTIONS } from '../lib/platform';
 import { twitchChannelUrl } from '../lib/twitch';
 import {
   fetchMyProfileLock,
+  fetchPlayerLinkedGamertags,
   fetchPublicPlayerProfile,
   updateMyInGameGamertag,
   type ProfileLockState,
@@ -41,7 +51,12 @@ import {
   type PublicMatchHistoryItem,
   type PublicPlayerProfile,
 } from '../lib/playerProfile';
-import type { AppDatabase } from '../types';
+import {
+  effectiveLinkedGamertags,
+  gamertagRequirement,
+  linkedGamertagSource,
+} from '../lib/gamertags';
+import type { AccountKey, AppDatabase } from '../types';
 
 const UNLOCKED: ProfileLockState = {
   gamertag_locked: false,
@@ -50,6 +65,23 @@ const UNLOCKED: ProfileLockState = {
   twitch_reason: null,
   reason: null,
 };
+
+function accountIcon(key: AccountKey): typeof Crosshair {
+  switch (key) {
+    case 'activision':
+      return Crosshair;
+    case 'epic':
+      return Hexagon;
+    case '2k':
+    case 'sports':
+      return Trophy;
+    case 'mlb':
+    case 'pool':
+      return Target;
+    default:
+      return Gamepad2;
+  }
+}
 
 function safeDate(value: string | null | undefined): string {
   if (!value) return '—';
@@ -319,7 +351,7 @@ export function PlayerProfilePage() {
   const { username: routeUsername } = useParams<{ username?: string }>();
   const isPublicView = Boolean(routeUsername);
   const backend = useBackend();
-  const { db, toast } = useApp();
+  const { db, toast, openVip, setLinkedAccount, resetDemo } = useApp();
   const live = backend.ready;
 
   const liveOwnUser = backend.profile?.username ?? null;
@@ -331,6 +363,7 @@ export function PlayerProfilePage() {
   const isOwnView = !isPublicView;
 
   const [liveProfile, setLiveProfile] = useState<PublicPlayerProfile | null>(null);
+  const [linkedGamertagMap, setLinkedGamertagMap] = useState<Record<string, string | null> | null>(null);
   const [loading, setLoading] = useState(live);
   const [error, setError] = useState<string | null>(null);
   const [lock, setLock] = useState<ProfileLockState>(UNLOCKED);
@@ -339,6 +372,23 @@ export function PlayerProfilePage() {
   const [tagSaving, setTagSaving] = useState(false);
   const [tagError, setTagError] = useState<string | null>(null);
   const [demoTag, setDemoTag] = useState<string | null>(null);
+  const [editingKey, setEditingKey] = useState<AccountKey | null>(null);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [linkDraftError, setLinkDraftError] = useState('');
+  const [resetArmed, setResetArmed] = useState(false);
+  const linkInputRef = useRef<HTMLInputElement>(null);
+  const resetTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (editingKey) linkInputRef.current?.focus();
+  }, [editingKey]);
+
+  useEffect(
+    () => () => {
+      if (resetTimer.current) window.clearTimeout(resetTimer.current);
+    },
+    [],
+  );
 
   // Fetch the public profile (own or /player/:username) through the safe RPC.
   useEffect(() => {
@@ -409,6 +459,25 @@ export function PlayerProfilePage() {
       cancelled = true;
     };
   }, [live, isOwnView, backend.signedIn, userId]);
+
+  // Load every linked gamertag for the viewed player (live RPC, public fields only).
+  useEffect(() => {
+    if (!live || !targetUsername) {
+      setLinkedGamertagMap(null);
+      return undefined;
+    }
+    let cancelled = false;
+    fetchPlayerLinkedGamertags(targetUsername)
+      .then((map) => {
+        if (!cancelled) setLinkedGamertagMap(map);
+      })
+      .catch(() => {
+        if (!cancelled) setLinkedGamertagMap(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [live, targetUsername]);
 
   const demoProfile = useMemo(
     () => (live ? null : buildDemoProfile(db, targetUsername, isOwnView)),
@@ -532,6 +601,77 @@ export function PlayerProfilePage() {
   const completed = profile.match_history;
   const twitchUrl = profile.twitch_login ? twitchChannelUrl(profile.twitch_login) : null;
   const canEditOwn = isOwnView && (live ? backend.signedIn && backend.profile?.id === profile.id : true);
+  const linkedProfileSource = live 
+    ? linkedGamertagMap ?? {}
+    : isOwnView
+      ? db.profile.linkedAccounts
+      : {};
+  const linkedTags = effectiveLinkedGamertags(linkedProfileSource);
+  const linkedKeySet = new Set<AccountKey>(linkedTags.map((item) => item.key));
+  const linkedKeys = ACCOUNT_OPTIONS.filter((key) => linkedKeySet.has(key));
+  const coreRequiredKeys: AccountKey[] = ['activision', 'epic', 'ea', 'xbox', '2k', 'mlb', 'apex'];
+  const activeGameKeys = db.games
+    .filter((game) => game.status === 'active')
+    .map((game) => game.gamertagType);
+  const unlinkedKeys = ACCOUNT_OPTIONS.filter(
+    (key) =>
+      !linkedKeySet.has(key) &&
+      (activeGameKeys.includes(key) || coreRequiredKeys.includes(key)),
+  );
+  const accountKeys = [
+    ...linkedKeys,
+    ...unlinkedKeys.filter((key) => !linkedKeys.includes(key)),
+  ];
+  const linkedCount = linkedKeys.length;
+  const skillRating = profile.skill_rating ?? profile.mmr_rating ?? 0;
+  const tier = getTier(skillRating);
+  const tierMeta = TIER_META[tier];
+  const nextTierName = TIER_ORDER[TIER_ORDER.indexOf(tier) + 1];
+  const nextMeta = nextTierName ? TIER_META[nextTierName] : null;
+  const tierProgress = nextMeta
+    ? Math.max(0, Math.min(100, ((skillRating - tierMeta.min) / (nextMeta.min - tierMeta.min)) * 100))
+    : 100;
+  const matchesPlayed = profile.wins + profile.losses;
+  const fairPlayPct = isOwnView
+    ? db.profile.fairPlayPct
+    : findPlayer(profile.id)?.fairPlayPct ?? 100;
+  const regionLabel = isOwnView
+    ? db.profile.stateCode ?? db.onboarding.stateCode ?? 'U.S.'
+    : 'U.S.';
+  const isVip = isOwnView ? db.membership.active : profile.vip_active;
+  const plan = db.monetization;
+  const vipTierName = plan.tierName || 'VIP Pass';
+  const canEditLinks = isOwnView;
+
+  const beginLink = (key: AccountKey) => {
+    setEditingKey(key);
+    setLinkDraft('');
+    setLinkDraftError('');
+  };
+
+  const saveLink = () => {
+    if (!editingKey) return;
+    const clean = linkDraft.trim();
+    if (clean.length < 2) {
+      setLinkDraftError('Enter a valid gamertag (at least 2 characters).');
+      return;
+    }
+    setLinkedAccount(editingKey, clean);
+    setEditingKey(null);
+    setLinkDraft('');
+    setLinkDraftError('');
+  };
+
+  const handleResetDemo = () => {
+    if (!resetArmed) {
+      setResetArmed(true);
+      if (resetTimer.current) window.clearTimeout(resetTimer.current);
+      resetTimer.current = window.setTimeout(() => setResetArmed(false), 3200);
+      return;
+    }
+    setResetArmed(false);
+    resetDemo();
+  };
 
   return (
     <div className="page pp-page">
@@ -584,13 +724,17 @@ export function PlayerProfilePage() {
                     <h2>{profile.username}</h2>
                     <BadgeCheck size={18} className="pp-verified-icon" aria-label="Verified player" />
                   </div>
+                  <span className="mono-muted">{profile.in_game_gamertag || `#${profile.username}`}</span>
                   <div className="pp-badges">
-                    <span className="pp-sr-pill">{profile.skill_rating} SR</span>
+                    <SrPill sr={skillRating} />
                     {profile.vip_active && (
                       <span className="pp-vip-badge">
                         <Crown size={11} /> {(profile.vip_plan || 'VIP Member').toUpperCase()}
                       </span>
                     )}
+                    <span className="pp-neutral-badge">
+                      <Target size={11} /> {regionLabel} · U.S. PLAYER
+                    </span>
                     <span className="pp-neutral-badge">
                       <CalendarDays size={11} /> Joined {safeDate(profile.created_at)} · {accountAge(profile.created_at)}
                     </span>
@@ -598,6 +742,44 @@ export function PlayerProfilePage() {
                   <p className="pp-tag-line">
                     In-game gamertag: <strong>{profile.in_game_gamertag || 'Not set'}</strong>
                   </p>
+                </div>
+              </div>
+
+              {linkedTags.length > 0 && (
+                <div className="profile-linked-tags" aria-label="Linked gamertags">
+                  {linkedTags.map((tag) => (
+                    <span key={tag.key} className="profile-linked-tag">
+                      <em>{tag.label}</em>
+                      <strong>{tag.value}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="tier-progress">
+                <div className="tier-progress-top">
+                  <span>
+                    {nextTierName && nextMeta
+                      ? `${nextMeta.min - skillRating} SR to next rank · ${nextTierName}`
+                      : 'Peak tier reached'}
+                  </span>
+                  <span className="mono-muted">{Math.round(tierProgress)}%</span>
+                </div>
+                <ProgressBar value={tierProgress} tone={tier === 'Diamond' ? 'cyan' : 'emerald'} height={6} />
+              </div>
+
+              <div className="profile-stats">
+                <div>
+                  <span>Win Rate</span>
+                  <strong>{formatWinRate(profile.wins, profile.losses)}</strong>
+                </div>
+                <div>
+                  <span>Matches played</span>
+                  <strong>{matchesPlayed}</strong>
+                </div>
+                <div>
+                  <span>Fair Play %</span>
+                  <strong className="emerald">{fairPlayPct}%</strong>
                 </div>
               </div>
 
@@ -702,8 +884,93 @@ export function PlayerProfilePage() {
             </section>
           </div>
 
-          {/* Right rail: Twitch, gamertag, readiness */}
+          {/* Right rail: VIP, withdrawal identity, Twitch, gamertag, readiness */}
           <aside className="pp-col-side">
+            <section className={`vip-profile-card ${isVip ? 'active' : ''}`}>
+              <span className="vip-profile-icon">
+                <Crown size={19} />
+              </span>
+              <div className="vip-profile-copy">
+                <strong>
+                  {isVip
+                    ? `${db.membership.plan || vipTierName} active`
+                    : `${vipTierName} · ${money(plan.priceMonthly)}/month`}
+                </strong>
+                <span>
+                  {isVip
+                    ? `${pctLabel(plan.cashbackPct)} cashback → ${bucketLabel(plan.cashbackBucket)} · ${money(db.membership.cashbackEarned)} earned`
+                    : `${pctLabel(plan.cashbackPct)} cashback, VIP withdrawal perks & gold badge`}
+                </span>
+              </div>
+              {isOwnView && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isVip ? 'btn-ghost' : 'vip-mini-btn'}`}
+                  onClick={() => openVip()}
+                >
+                  {isVip ? 'Manage' : 'Upgrade'}
+                </button>
+              )}
+            </section>
+
+            {isOwnView && (
+              <section className="drawer-section glass-panel pp-withdrawal-identity">
+                <div className="section-minihead">
+                  <h4>WITHDRAWAL IDENTITY</h4>
+                  <span className="badge badge-emerald">
+                    <ShieldCheck size={11} /> VERIFIED
+                  </span>
+                </div>
+                <div className="payout-identity">
+                  <div>
+                    <span>LEGAL NAME</span>
+                    <strong>{db.profile.legalName}</strong>
+                  </div>
+                  <div>
+                    <span>EMAIL</span>
+                    <strong>{db.profile.email}</strong>
+                  </div>
+                  <div>
+                    <span>STATE</span>
+                    <strong>{db.profile.stateCode ?? db.onboarding.stateCode ?? '—'}</strong>
+                  </div>
+                </div>
+                <p className="inline-note">
+                  <Info size={14} />
+                  Your linked payout bank account must match your verified legal name. Withdrawals are
+                  reviewed before payment.
+                </p>
+                {(db.wallet.w9Status === 'verified' || db.treasury.w9Records.some((r) => r.userId === db.profile.id)) && (
+                  <p className="inline-note">
+                    <ShieldCheck size={14} /> Form W-9 on file for {new Date().getFullYear()} — withdrawal approvals cleared for tax reporting.
+                  </p>
+                )}
+              </section>
+            )}
+
+            {!live && (
+              <section className="glass-panel pp-sandbox-card">
+                <div className="pp-section-head">
+                  <div>
+                    <span className="eyebrow">SANDBOX DEMO MODE</span>
+                    <h3>Demo data indicator</h3>
+                  </div>
+                  <span className="live-dot emerald" />
+                </div>
+                <p className="pp-muted">
+                  SANDBOX DEMO — demo balances only. Supabase is not configured, so all changes stay in this browser.
+                </p>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${resetArmed ? 'btn-danger' : 'btn-ghost'}`}
+                  onClick={handleResetDemo}
+                >
+                  <RotateCcw size={14} />
+                  {resetArmed ? 'Click again to reset demo data' : 'Reset Demo Data'}
+                </button>
+              </section>
+            )}
+
             {canEditOwn ? (
               <>
                 {live ? (
@@ -911,6 +1178,125 @@ export function PlayerProfilePage() {
                 </section>
               </>
             )}
+
+            <section className="glass-panel pp-gamertag-card pp-linked-card">
+              <div className="pp-section-head">
+                <div>
+                  <span className="eyebrow">LINKED GAMERTAGS</span>
+                  <h3>Linked platform &amp; game IDs</h3>
+                </div>
+                <span className="pp-muted">
+                  {linkedCount}/{accountKeys.length} LINKED
+                </span>
+              </div>
+              <div className="account-list">
+                {accountKeys.map((key) => {
+                  const meta = ACCOUNT_META[key];
+                  const resolved = linkedGamertagSource(linkedProfileSource, key);
+                  const value = resolved?.value ?? null;
+                  const reusedFrom = resolved?.fallback ? resolved.key : null;
+                  const Icon = accountIcon(key);
+                  const isEditing = editingKey === key;
+                  return (
+                    <div key={key} className={`account-row ${value ? 'linked' : ''}`}>
+                      <div className="account-main">
+                        <span
+                          className="account-icon"
+                          style={{
+                            color: meta.color,
+                            background: `${meta.color}18`,
+                            borderColor: `${meta.color}35`,
+                          }}
+                        >
+                          <Icon size={17} />
+                        </span>
+                        <div className="account-copy">
+                          <strong>{meta.label}</strong>
+                          <span>
+                            {meta.game}
+                            {reusedFrom
+                              ? ` · Reusing your ${gamertagRequirement({ gamertagType: reusedFrom }).label}`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="account-actions">
+                          {value ? (
+                            <>
+                              <code className="account-tag">{value}</code>
+                              <CopyButton value={value} compact />
+                              {canEditLinks &&
+                                (reusedFrom ? (
+                                  <button
+                                    type="button"
+                                    className="link-action"
+                                    onClick={() => beginLink(key)}
+                                  >
+                                    Override
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="link-action danger"
+                                    onClick={() => setLinkedAccount(key, null)}
+                                  >
+                                    Unlink
+                                  </button>
+                                ))}
+                            </>
+                          ) : canEditLinks ? (
+                            <button
+                              type="button"
+                              className="link-action"
+                              onClick={() => beginLink(key)}
+                            >
+                              + Link
+                            </button>
+                          ) : (
+                            <span className="mono-muted">Not linked</span>
+                          )}
+                        </div>
+                      </div>
+                      {isEditing && canEditLinks && (
+                        <form
+                          className="account-link-form"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            saveLink();
+                          }}
+                        >
+                          <input
+                            ref={linkInputRef}
+                            className="field-input"
+                            value={linkDraft}
+                            onChange={(event) => {
+                              setLinkDraft(event.target.value);
+                              setLinkDraftError('');
+                            }}
+                            placeholder={meta.placeholder}
+                            aria-label={`${meta.label} gamertag`}
+                            maxLength={32}
+                          />
+                          <button type="submit" className="btn btn-primary btn-sm">
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => {
+                              setEditingKey(null);
+                              setLinkDraftError('');
+                            }}
+                          >
+                            Cancel
+                          </button>
+                          {linkDraftError && <span className="form-error tiny">{linkDraftError}</span>}
+                        </form>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           </aside>
         </div>
       </div>

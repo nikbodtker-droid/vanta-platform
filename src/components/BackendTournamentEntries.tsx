@@ -87,7 +87,7 @@ export function BackendTournamentEntries({
   focusTick = 0,
 }: Props) {
   const backend = useBackend();
-  const { geoAccess } = useApp();
+  const { geoAccess, ensurePrePlayOnboarding } = useApp();
   const { ready, signedIn, user, wallet, openAuth, refresh, emergencyControls } = backend;
   const controls = emergencyControls ?? EMPTY_EMERGENCY_CONTROLS;
   const playCredits = wallet?.play_credits_balance ?? 0;
@@ -220,6 +220,7 @@ export function BackendTournamentEntries({
       setFeedback({ tone: 'error', text: geoRule.message });
       return;
     }
+    if (!ensurePrePlayOnboarding()) return;
     const target = teammate.trim().replace(/^@/, '');
     if (isDuo && !target) {
       setFeedback({ tone: 'error', text: 'Enter your teammate’s VANTA username.' });
@@ -249,6 +250,7 @@ export function BackendTournamentEntries({
       setFeedback({ tone: 'error', text: geoRule.message });
       return;
     }
+    if (!ensurePrePlayOnboarding()) return;
     void run(`accept:${entry.id}`, async () => {
       const saved = await acceptTournamentEntry(entry.id, geo);
       return `Team spot${saved.spot_number ? ` #${saved.spot_number}` : ''} locked with @${saved.captain_username ?? 'captain'}. Good games!`;

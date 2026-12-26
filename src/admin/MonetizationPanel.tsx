@@ -322,7 +322,7 @@ export function MonetizationPanel() {
           </label>
           <p className="adm-hint">
             <AlertTriangle size={13} /> Play Credits are never withdrawable, regardless of VIP status. Only Available
-            Cash can be paid out via PayPal or Venmo.
+            Cash can be paid out to the player's linked payout bank account.
           </p>
         </Panel>
       </div>
@@ -459,7 +459,7 @@ export function MonetizationPanel() {
               cashLabel="Available Cash — Withdrawable"
             />
             <em className="adm-hint">
-              Default: Available Cash so VIP referrers can withdraw commissions via PayPal or Venmo immediately.
+              Default: Available Cash so VIP referrers can withdraw commissions to their linked payout bank account immediately.
             </em>
           </div>
         </div>

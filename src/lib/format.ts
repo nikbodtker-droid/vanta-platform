@@ -84,6 +84,10 @@ export function formatDateTime(timestamp: number): string {
   });
 }
 
+export function formatUtcStamp(timestamp: number | string): string {
+  return new Date(timestamp).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
+}
+
 export function formatDate(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('en-US', {
     month: 'short',

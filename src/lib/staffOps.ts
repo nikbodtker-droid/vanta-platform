@@ -263,7 +263,7 @@ export function opSaveSettings(db: AppDatabase, input: PlatformSettings, reason:
   if (!(input.achFeePct >= 0 && input.achFeePct <= 5)) checks.push('ACH deposit fee must be 0–5%.');
   if (!(input.achFeeCap >= 0 && input.achFeeCap <= 50)) checks.push('ACH fee cap must be $0–$50.');
   if (!(input.minDeposit >= 5 && input.minDeposit <= 500)) checks.push('Minimum deposit must be $5–$500.');
-  if (!(input.minWithdrawal >= 5 && input.minWithdrawal <= 500)) checks.push('Minimum withdrawal must be $5–$500.');
+  if (!(input.minWithdrawal >= 0 && input.minWithdrawal <= 500)) checks.push('Minimum withdrawal must be $0–$500.');
   if (!Number.isInteger(input.freeMonthlyWithdrawals) || input.freeMonthlyWithdrawals < 0 || input.freeMonthlyWithdrawals > 10) {
     checks.push('Free monthly withdrawals must be a whole number from 0 to 10.');
   }
@@ -276,6 +276,10 @@ export function opSaveSettings(db: AppDatabase, input: PlatformSettings, reason:
   const actor = staffActor(db, db.viewRole);
   const updated: PlatformSettings = {
     ...input,
+    // Terms versioning is changed only through the Owner-only Terms & Rules publisher.
+    termsVersion: input.termsVersion ?? before.termsVersion,
+    termsContent: input.termsContent ?? before.termsContent,
+    termsUpdatedAt: input.termsUpdatedAt ?? before.termsUpdatedAt,
     // Emergency circuit breakers are changed only through their own Owner-only, audited actions.
     emergency: emergencyControlsOf(before),
     updatedAt: Date.now(),
@@ -310,6 +314,77 @@ export function opSaveSettings(db: AppDatabase, input: PlatformSettings, reason:
     },
   );
   return ok(next, `Platform settings saved. ${diffs.length} value${diffs.length === 1 ? '' : 's'} changed.`, 'success');
+}
+
+export interface PublishPlatformTermsInput {
+  version: string;
+  content: string;
+}
+
+/** Owner-only Terms of Service / Skill-Gaming Rules publisher with immutable audit log. */
+export function opPublishPlatformTerms(
+  db: AppDatabase,
+  input: PublishPlatformTermsInput,
+  reason: string,
+): OpResult {
+  if (db.viewRole !== 'owner') {
+    return fail('Owner access required: only the platform Owner can publish Terms & Skill-Gaming Rules.');
+  }
+  const denied = guard(db, 'settings.edit');
+  if (denied) return fail(denied);
+  const reasonError = requireReason(reason, 'audit reason');
+  if (reasonError) return fail(reasonError);
+  const version = input.version.trim().replace(/^v/i, '');
+  if (!/^[0-9]+(\.[0-9]+){1,2}$/.test(version)) {
+    return fail('Terms version must look like 1.0, 1.1 or 2.0.0.');
+  }
+  const content = input.content.trim();
+  if (content.length < 1) {
+    return fail('Paste the Terms & Skill-Gaming Rules text before publishing.');
+  }
+  if (content.length > 200000) {
+    return fail('Terms text is too long. Keep it under 200,000 characters.');
+  }
+  const before = db.settings;
+  const previousVersion = before.termsVersion || '1.0';
+  if (version === previousVersion) {
+    return fail(`Version ${version} is already active. Enter a new version tag to publish updated Terms.`);
+  }
+  const now = Date.now();
+  const actor = staffActor(db, db.viewRole);
+  const updated: PlatformSettings = {
+    ...before,
+    termsVersion: version,
+    termsContent: content,
+    termsUpdatedAt: now,
+    updatedAt: now,
+    updatedBy: `${actor.name} (${roleLabel(db.viewRole)})`,
+  };
+  const next = withAudit(
+    { ...db, settings: updated },
+    {
+      actionType: 'TERMS_PUBLISHED',
+      targetTable: 'platform_settings',
+      targetId: 'global',
+      summary: `Published Terms & Skill-Gaming Rules v${version} (replaces v${previousVersion}). Returning players must review and re-sign before their next deposit, H2H match or tournament entry.`,
+      reason,
+      beforeState: {
+        terms_version: previousVersion,
+        terms_content_length: before.termsContent?.length ?? 0,
+        terms_updated_at: before.termsUpdatedAt ?? null,
+      },
+      afterState: {
+        terms_version: version,
+        terms_content: content,
+        terms_updated_at: now,
+      },
+    },
+  );
+  return ok(
+    next,
+    `Terms & Skill-Gaming Rules v${version} published and written to the immutable Audit Log.`,
+    'success',
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -2107,7 +2182,7 @@ export function opResolveDispute(db: AppDatabase, id: string, action: DisputeRes
       ...(resolution !== 'void_refund' && userInMatch
         ? {
             maxEligibleRightNow: computeWithdrawalEligibilityQuote(next, next.profile.id).maxRequest,
-            walletAfter: round2(next.wallet.available + next.wallet.playCredits),
+            walletAfter: round2((next.wallet.unplayedDeposit ?? 0) + next.wallet.available + next.wallet.playCredits),
           }
         : {}),
       ...(penaltyAfter ? { penalty: penaltyAfter } : {}),
@@ -2691,7 +2766,7 @@ export interface TreasurySettingsInput {
   payoutApiFee?: number;
 }
 
-/** Owner-only: edit the W-9 reporting threshold and withdrawal API fee used by Treasury. */
+/** Owner-only: edit the platform_settings.irs_w9_threshold and withdrawal API fee used by Treasury. */
 export function opSaveTreasurySettings(
   db: AppDatabase,
   input: TreasurySettingsInput,
@@ -2706,6 +2781,7 @@ export function opSaveTreasurySettings(
   if (reasonError) return fail(reasonError);
 
   const before = db.treasury;
+  const beforeThreshold = round2(Number(db.settings.irsW9Threshold ?? before.w9Threshold));
   const threshold = round2(Number(input.w9Threshold));
   if (!Number.isFinite(threshold) || threshold < 100 || threshold > 10000) {
     return fail('W-9 reporting threshold must be between $100.00 and $10,000.00.');
@@ -2716,8 +2792,8 @@ export function opSaveTreasurySettings(
     return fail('Withdrawal API fee must be between $0.00 and $5.00 per withdrawal.');
   }
   const changed: string[] = [];
-  if (threshold !== before.w9Threshold) {
-    changed.push(`W-9 reporting threshold ${money(before.w9Threshold)} → ${money(threshold)}`);
+  if (threshold !== beforeThreshold) {
+    changed.push(`IRS W-9 & 1099 reporting threshold ${money(beforeThreshold)} → ${money(threshold)}`);
   }
   if (apiFee !== before.payoutApiFee) {
     changed.push(`Withdrawal API fee ${money(before.payoutApiFee)} → ${money(apiFee)} per withdrawal`);
@@ -2726,6 +2802,7 @@ export function opSaveTreasurySettings(
 
   const now = Date.now();
   const actor = staffActor(db, db.viewRole);
+  const thresholdChanged = threshold !== beforeThreshold;
   const updated = {
     ...before,
     w9Threshold: threshold,
@@ -2734,19 +2811,33 @@ export function opSaveTreasurySettings(
     updatedBy: `${actor.name} (${roleLabel(db.viewRole)})`,
   };
   const next = withAudit(
-    { ...db, treasury: updated },
     {
-      actionType: 'treasury.settings_update',
-      targetTable: 'treasury_settings',
+      ...db,
+      settings: {
+        ...db.settings,
+        irsW9Threshold: threshold,
+        updatedAt: now,
+        updatedBy: `${actor.name} (${roleLabel(db.viewRole)})`,
+      },
+      treasury: updated,
+    },
+    {
+      actionType: thresholdChanged ? 'IRS_THRESHOLD_UPDATED' : 'treasury.settings_update',
+      targetTable: thresholdChanged ? 'platform_settings' : 'treasury_settings',
       targetId: 'global',
-      summary: `Updated Treasury & CPA Tax settings: ${changed.join('; ')}.`,
+      summary: thresholdChanged
+        ? `Updated IRS W-9 & 1099 Reporting Threshold in platform_settings: ${money(beforeThreshold)} → ${money(threshold)} (80% early warning at ${money(round2(threshold * 0.8))}).`
+        : `Updated Treasury & CPA Tax settings: ${changed.join('; ')}.`,
       reason,
       beforeState: {
-        w9Threshold: before.w9Threshold,
+        irs_w9_threshold: beforeThreshold,
+        w9Threshold: beforeThreshold,
         payoutApiFee: before.payoutApiFee,
       },
       afterState: {
+        irs_w9_threshold: threshold,
         w9Threshold: threshold,
+        warning_threshold: round2(threshold * 0.8),
         payoutApiFee: apiFee,
       },
     },
@@ -2763,9 +2854,13 @@ export interface W9SubmitInput {
   userId?: string;
   username?: string;
   legalName: string;
+  businessName?: string;
+  taxClassification?: string;
   address: string;
   tinLast4: string;
   entityType?: 'individual' | 'business';
+  signature?: string;
+  esignConsent?: boolean;
   note?: string;
   /** Optional e-sign audit IP (a sandbox IP is generated when omitted). */
   signerIp?: string;
@@ -2786,7 +2881,10 @@ export function opSubmitW9(db: AppDatabase, input: W9SubmitInput, reason = ''): 
   const legalName = input.legalName.trim();
   const address = input.address.trim();
   const tinLast4 = input.tinLast4.trim();
-  const entityType = input.entityType === 'business' ? 'business' : 'individual';
+  const businessName = input.businessName?.trim() || '';
+  const taxClassification = input.taxClassification?.trim() || input.entityType || 'individual';
+  const entityType: 'individual' | 'business' =
+    input.entityType === 'business' || taxClassification !== 'individual' ? 'business' : 'individual';
   if (legalName.length < 2) {
     return fail('Enter the Legal Name shown on your tax return (at least 2 characters).');
   }
@@ -2826,7 +2924,11 @@ export function opSubmitW9(db: AppDatabase, input: W9SubmitInput, reason = ''): 
     submittedAt: now,
     submittedBy: `${actor.name} (${roleLabel(db.viewRole)})`,
     signerIp,
-    esignConsent: true,
+    signedAt: now,
+    esignConsent: input.esignConsent ?? true,
+    businessName: businessName || undefined,
+    taxClassification,
+    signature: input.signature?.trim() || legalName,
     verificationStatus: existing?.verificationStatus ?? 'verified',
   };
   const w9Records = [
@@ -2835,8 +2937,21 @@ export function opSubmitW9(db: AppDatabase, input: W9SubmitInput, reason = ''): 
       (item) => !(item.userId === targetUserId && item.taxYear === year),
     ),
   ];
+  const walletWithW9 = targetIsSelf
+    ? {
+        ...db.wallet,
+        w9Status: record.verificationStatus === 'verified' ? ('verified' as const) : ('pending' as const),
+        w9SignedAt: now,
+        w9SignedIp: signerIp,
+        w9LegalName: legalName,
+        w9BusinessName: entityType === 'business' ? businessName || legalName : null,
+        w9TaxClassification: taxClassification,
+        w9Address: address,
+        w9TinLast4: tinLast4,
+      }
+    : db.wallet;
   const next = withAudit(
-    { ...db, treasury: { ...db.treasury, w9Records } },
+    { ...db, wallet: walletWithW9, treasury: { ...db.treasury, w9Records } },
     {
       actionType: 'tax.w9_submitted',
       targetTable: 'w9_records',

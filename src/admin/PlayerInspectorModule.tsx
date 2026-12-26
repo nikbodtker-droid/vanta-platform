@@ -72,10 +72,18 @@ import {
 } from '../lib/playerProfile';
 import {
   fetchStaffCreatorAffiliates,
+  fetchStaffPlayerTermsEsign,
   staffSaveCreatorPartnerTermsLive,
   type LiveStaffCreatorAffiliates,
 } from '../lib/backend';
-import type { AppDatabase, StaffRole } from '../types';
+import type { AppDatabase, StaffRole, TermsEsignStaffRecord } from '../types';
+
+function utcStamp(value: string | null | undefined): string {
+  if (!value) return '—';
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return value;
+  return `${new Date(ms).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC')}`;
+}
 
 interface DemoOverride {
   logs: DisciplineLogItem[];
@@ -207,7 +215,7 @@ function demoInspector(db: AppDatabase, entry: StaffSearchResult, override?: Dem
         .filter((m) => ['open', 'in_progress', 'awaiting_confirmation'].includes(m.status))
         .reduce((sum, m) => sum + (m.status === 'in_progress' ? m.entryFee : 0), 0)
     : 0;
-  const w9Threshold = db.treasury?.w9Threshold ?? 600;
+  const w9Threshold = db.settings.irsW9Threshold ?? db.treasury?.w9Threshold ?? 2000;
   const currentYear = new Date().getFullYear();
   const standardAffiliateYtd = round2(
     db.affiliate.commissions
@@ -427,6 +435,27 @@ function demoInspector(db: AppDatabase, entry: StaffSearchResult, override?: Dem
     discipline,
     match_audit: matchAudit,
     creator_commission_ledger: creatorLedger,
+    terms_esign: own
+      ? {
+          onboarding_completed: db.profile.onboarding_completed === true,
+          accepted_terms_version: db.profile.accepted_terms_version ?? null,
+          accepted_terms_at:
+            typeof db.profile.accepted_terms_at === 'number'
+              ? new Date(db.profile.accepted_terms_at).toISOString()
+              : db.profile.accepted_terms_at ?? null,
+          terms_esign_signature: db.profile.terms_esign_signature ?? null,
+          terms_esign_ip: db.profile.terms_esign_ip ?? null,
+          signed_legal_name:
+            db.profile.verified_legal_name || db.profile.legalName || db.profile.username,
+          signature_history: (db.profile.terms_signature_history ?? []).map((item) => ({
+            version: item.version,
+            signature: item.signature,
+            signed_at: new Date(item.signedAt).toISOString(),
+            ip: item.ip,
+            legal_name: item.legalName,
+          })),
+        }
+      : null,
     audit_log_id: 0,
   };
 }
@@ -783,14 +812,19 @@ export function PlayerInspectorModule({ role, liveStaff }: { role: StaffRole; li
     Promise.all([
       fetchStaffPlayerInspector(selectedId),
       fetchStaffCreatorCommissionLedger(selectedId).catch(() => []),
+      fetchStaffPlayerTermsEsign(selectedId).catch(() => null),
     ])
-      .then(([data, creatorLedger]) => {
+      .then(([data, creatorLedger, termsEsign]) => {
         if (cancelled) return;
         if (!data) {
           setInspectorError('The player inspector service is unavailable. Apply the latest profile migration.');
           return;
         }
-        setInspector({ ...data, creator_commission_ledger: creatorLedger });
+        setInspector({
+          ...data,
+          creator_commission_ledger: creatorLedger,
+          terms_esign: termsEsign ?? data.terms_esign ?? null,
+        });
       })
       .catch((err) => {
         if (cancelled) return;
@@ -1474,6 +1508,69 @@ export function PlayerInspectorModule({ role, liveStaff }: { role: StaffRole; li
                     </div>
                   )}
                 </div>
+            </SectionCard>
+
+            {/* Terms e-signature verification record — staff only */}
+            <SectionCard
+              icon={FileText}
+              eyebrow="TERMS E-SIGNATURE // STAFF ONLY"
+              title="Terms E-Signature Verification Record"
+              className="pi-terms-card"
+            >
+              <p className="pi-muted">
+                Raw electronic signature data is hidden from the player UI and Player Profile. Visible only to Owner,
+                Manager, HR and Support for compliance audits and disputes.
+              </p>
+              {current.terms_esign && (current.terms_esign.accepted_terms_version || current.terms_esign.terms_esign_signature) ? (
+                <>
+                  <dl className="pi-facts">
+                    <div>
+                      <dt>Onboarding completed</dt>
+                      <dd>{current.terms_esign.onboarding_completed ? 'Yes' : 'No'}</dd>
+                    </div>
+                    <div>
+                      <dt>Signed legal name</dt>
+                      <dd>{current.terms_esign.signed_legal_name || '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Version signed</dt>
+                      <dd>v{current.terms_esign.accepted_terms_version || '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Signed at (UTC)</dt>
+                      <dd>{utcStamp(current.terms_esign.accepted_terms_at)}</dd>
+                    </div>
+                    <div>
+                      <dt>IP address</dt>
+                      <dd><code>{current.terms_esign.terms_esign_ip || 'Not recorded'}</code></dd>
+                    </div>
+                    <div>
+                      <dt>Electronic signature</dt>
+                      <dd>{current.terms_esign.terms_esign_signature || '—'}</dd>
+                    </div>
+                  </dl>
+                  {(current.terms_esign.signature_history ?? []).length > 0 && (
+                    <div className="pi-subblock">
+                      <span className="eyebrow">
+                        <ScrollText size={12} /> SIGNATURE HISTORY ({current.terms_esign.signature_history.length})
+                      </span>
+                      <ul className="pi-flag-list">
+                        {(current.terms_esign.signature_history ?? []).map((entry, index) => (
+                          <li key={`${entry.version ?? 'v'}-${entry.signed_at ?? entry.signedAt ?? index}`}>
+                            <ShieldCheck size={12} />
+                            <span>
+                              <strong>v{entry.version || '—'}</strong> · {entry.legal_name || entry.legalName || current.terms_esign?.signed_legal_name || '—'} ·{' '}
+                              {utcStamp(entry.signed_at ?? entry.signedAt)} · IP <code>{entry.ip || 'Not recorded'}</code>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="pi-muted">No Terms e-signature record on file for this player.</p>
+              )}
             </SectionCard>
 
             {/* Hidden discipline counter + log */}

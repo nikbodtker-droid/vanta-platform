@@ -599,9 +599,9 @@ function FeesPanel() {
         >
           <FeeControl
             label="Minimum Withdrawal"
-            hint="Default $10."
+            hint="Default $0.00 — any positive amount up to Available Cash can be withdrawn."
             value={draft.minWithdrawal}
-            min={5}
+            min={0}
             max={500}
             step={1}
             prefix="$"

@@ -67,8 +67,8 @@ export function VipModal() {
     ? `${vipAllowance} Free Standard Withdrawal${vipAllowance === 1 ? '' : 's'} / month`
     : 'Unlimited Free Standard Withdrawals';
   const withdrawalDetail = Number.isFinite(vipAllowance)
-    ? `Your first ${vipAllowance} PayPal or Venmo withdrawal${vipAllowance === 1 ? '' : 's'} each month are fee-free. After that, ${money(settings.extraWithdrawalFee)} each.`
-    : `Withdraw via PayPal or Venmo as often as you like — ${money(0)} withdrawal fees, every time.`;
+    ? `Your first ${vipAllowance} payout bank withdrawal${vipAllowance === 1 ? '' : 's'} each month are fee-free. After that, ${money(settings.extraWithdrawalFee)} each.`
+    : `Withdraw to your linked payout bank account as often as you like — ${money(0)} withdrawal fees, every time.`;
 
   const handleSubscribe = () => {
     const result = subscribeVip();
@@ -147,7 +147,7 @@ export function VipModal() {
                     Credited to <b>{bucketLabel(plan.cashbackBucket)}</b>
                     {plan.cashbackBucket === 'play_credits'
                       ? ' — used first on your next entry, non-withdrawable.'
-                      : ' — immediately withdrawable via PayPal or Venmo.'}{' '}
+                      : ' — immediately withdrawable to your linked payout bank account.'}{' '}
                     Funded out of the platform&apos;s {pctLabel(settings.h2hFeePct)} H2H cut, leaving{' '}
                     {pctLabel(netFee)} net.
                   </span>

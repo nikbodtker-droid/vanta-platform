@@ -5463,3 +5463,104 @@ a.tw-jump-btn.is-disconnect:hover {
   font-size: 9.5px;
   color: #ff9aa3;
 }
+
+/* Owner-only Terms & Skill-Gaming Rules editor */
+.adm-terms {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.adm-terms-status {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.adm-terms-status > div {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.adm-terms-status span {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  color: #9aa4bd;
+}
+.adm-terms-status strong {
+  font-size: 0.86rem;
+  color: #f2f5ff;
+}
+.adm-terms-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.adm-terms-textarea {
+  min-height: 300px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  line-height: 1.55;
+}
+.adm-terms-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  background: rgba(0, 240, 255, 0.08);
+  color: #bfe9ff;
+  font-size: 0.86rem;
+}
+.adm-terms-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.adm-terms-audit {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.adm-terms-audit li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.84rem;
+}
+.adm-terms-audit strong {
+  color: #00f0ff;
+  letter-spacing: 0.06em;
+  font-size: 0.74rem;
+}
+.adm-terms-audit em {
+  color: #9aa4bd;
+  font-style: normal;
+  font-size: 0.78rem;
+}
+.adm-terms-audit code {
+  color: #dbe3f4;
+  white-space: pre-wrap;
+}
+.pi-terms-card {
+  grid-column: 1 / -1;
+}
+@media (max-width: 720px) {
+  .adm-terms-status {
+    grid-template-columns: 1fr;
+  }
+}

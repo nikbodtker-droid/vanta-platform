@@ -619,7 +619,11 @@ export function DuoRegisterModal({
           <div className="duo-pay-summary">
             <EntryPaymentNote
               amount={captainDue}
-              split={{ playCredits: preview.playCredits, cash: preview.cash }}
+              split={{
+                unplayedDeposit: preview.unplayedDeposit,
+                playCredits: preview.playCredits,
+                cash: preview.cash,
+              }}
               kind="tournament"
               showBalances
               showCashback={false}

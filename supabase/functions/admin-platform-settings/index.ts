@@ -15,7 +15,7 @@ const RANGES: Record<string, [number, number]> = {
   ach_fee_pct: [0, 5],
   ach_fee_cap: [0, 50],
   min_deposit: [5, 500],
-  min_withdrawal: [5, 500],
+  min_withdrawal: [0, 500],
   free_monthly_withdrawals: [0, 10],
   extra_withdrawal_fee: [0, 25],
   max_deposit: [5, 25000],

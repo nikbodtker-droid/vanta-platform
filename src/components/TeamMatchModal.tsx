@@ -122,7 +122,7 @@ export function TeamMatchModal({
   const captainDue = teamEntryDue(math, paymentMode);
   const teammateEntryCost = paymentMode === 'split_entry' ? math.playerShare : 0;
   const feeLabel = pctLabel(db.settings.h2hFeePct);
-  const walletTotal = Math.round((db.wallet.playCredits + db.wallet.available) * 100) / 100;
+  const walletTotal = Math.round(((db.wallet.unplayedDeposit ?? 0) + db.wallet.playCredits + db.wallet.available) * 100) / 100;
   const breakdownParams: TeamBreakdownCopyParams = {
     teamEntry: math.teamEntry,
     playerShare: math.playerShare,

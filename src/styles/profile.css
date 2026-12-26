@@ -101,6 +101,47 @@
   align-items: start;
 }
 
+.pp-linked-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pp-linked-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(19, 19, 21, 0.55);
+}
+
+.pp-linked-list span {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-linked-list strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: #ededef;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pp-col-main,
 .pp-col-side {
   display: flex;
@@ -2832,4 +2873,20 @@
     width: 100%;
     justify-content: center;
   }
+}
+
+/* Consolidated Competitor ID sections on Player Profile */
+.pp-identity-card .profile-linked-tags { margin-top: 14px; }
+.pp-identity-card .tier-progress { margin-top: 14px; }
+.pp-identity-card .profile-stats { margin-top: 12px; }
+.pp-col-side .vip-profile-card { margin-bottom: 14px; }
+.pp-withdrawal-identity,
+.pp-sandbox-card { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.pp-withdrawal-identity .payout-identity { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pp-sandbox-card .pp-section-head { margin-bottom: 0; }
+.pp-sandbox-card .btn { align-self: flex-start; }
+.pp-linked-card .account-list { margin-top: 10px; }
+.pp-linked-card .account-row { border-radius: 12px; }
+@media (max-width: 640px) {
+  .pp-withdrawal-identity .payout-identity { grid-template-columns: 1fr; }
 }

@@ -5,6 +5,7 @@
  * role-gated staff_* RPCs and rely on Supabase RLS + has_permission().
  */
 import { supabase } from './supabase';
+import type { TermsEsignStaffRecord } from '../types';
 
 /* ------------------------------------------------------------------ */
 /* Public player profile                                               */
@@ -302,6 +303,8 @@ export interface PlayerInspectorData {
     detail: string;
     created_at: string;
   }>;
+  /** Staff-only electronic signature verification record (never returned by player-facing RPCs). */
+  terms_esign?: TermsEsignStaffRecord | null;
   audit_log_id: number;
 }
 
@@ -350,6 +353,15 @@ export async function fetchPublicPlayerProfile(username: string): Promise<Public
   const clean = username.trim();
   if (!clean) return null;
   return rpcOptional<PublicPlayerProfile>('get_player_profile', { p_username: clean });
+}
+
+/** Linked gamertag map for a player profile (read-only, public fields only). */
+export async function fetchPlayerLinkedGamertags(
+  username: string,
+): Promise<Record<string, string | null> | null> {
+  const clean = username.trim();
+  if (!clean) return null;
+  return rpcOptional<Record<string, string | null>>('get_player_linked_gamertags', { p_username: clean });
 }
 
 export async function fetchMyProfileLock(): Promise<ProfileLockState> {

@@ -17,7 +17,7 @@ import { creatorCommissionsForYear } from './creatorProgram';
 /* Constants & defaults                                                */
 /* ------------------------------------------------------------------ */
 
-export const DEFAULT_W9_THRESHOLD = 600;
+export const DEFAULT_W9_THRESHOLD = 2000;
 export const DEFAULT_PAYOUT_API_FEE = 0.25;
 export const DEFAULT_VIP_SUBSCRIBERS = 18;
 export const DEFAULT_PROCESSOR_PCT = 2.9;
@@ -195,6 +195,7 @@ export function createTreasuryDefaults(now = Date.now()): TreasuryState {
 export interface OperatingExpenseFields {
   processorPct: number;
   processorFlatFee: number;
+  processorFeeDeductions?: number;
   runpodGpu: number;
   cloudHosting: number;
 }
@@ -216,6 +217,7 @@ export function normalizeOperatingExpenseEntry(
       Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 100 ? round2(rawPct) : DEFAULT_PROCESSOR_PCT,
     processorFlatFee:
       Number.isFinite(rawFlat) && rawFlat >= 0 && rawFlat <= 50 ? round2(rawFlat) : DEFAULT_PROCESSOR_FLAT_FEE,
+    processorFeeDeductions: finiteNonNegative(input?.processorFeeDeductions, 0),
     runpodGpu: finiteNonNegative(input?.runpodGpu, 0),
     cloudHosting: finiteNonNegative(input?.cloudHosting, 0),
   };
@@ -234,6 +236,7 @@ export function operatingExpenseForMonth(
   return {
     processorPct: entry.processorPct,
     processorFlatFee: entry.processorFlatFee,
+    processorFeeDeductions: entry.processorFeeDeductions ?? 0,
     runpodGpu: entry.runpodGpu,
     cloudHosting: entry.cloudHosting,
   };
@@ -875,14 +878,25 @@ export function w9RecordFor(
   return sorted[0] ?? null;
 }
 
+/** Dynamic IRS W-9 / 1099 threshold from platform_settings.irs_w9_threshold (default $2,000.00). */
+export function irsW9ThresholdOf(db: AppDatabase): number {
+  const raw = Number(db.settings?.irsW9Threshold ?? db.treasury?.w9Threshold ?? DEFAULT_W9_THRESHOLD);
+  return Number.isFinite(raw) && raw >= 0 ? round2(raw) : DEFAULT_W9_THRESHOLD;
+}
+
+/** 80% early-warning trigger (default $1,600.00 on a $2,000.00 threshold). */
+export function irsW9WarningThresholdOf(db: AppDatabase): number {
+  return round2(irsW9ThresholdOf(db) * 0.8);
+}
+
 /**
  * Calendar-year 1099 tracker for every user:
  * Net Prizes = Total Cash Prizes − Total Cash Entry Fees, plus affiliate commissions.
- * Reaching the threshold (default $600.00) flags the account W-9 Required.
+ * Reaching the dynamic threshold (default $2,000.00) flags the account W-9 Required.
  */
 export function buildW9Tracker(db: AppDatabase, now = Date.now()): W9TrackerRow[] {
   const year = new Date(now).getFullYear();
-  const threshold = Math.max(0, db.treasury.w9Threshold || DEFAULT_W9_THRESHOLD);
+  const threshold = irsW9ThresholdOf(db);
   const rows: W9TrackerRow[] = [];
 
   const pushRow = (base: {
@@ -897,7 +911,8 @@ export function buildW9Tracker(db: AppDatabase, now = Date.now()): W9TrackerRow[
     const netWinnings = round2(totalCashPayouts - totalCashEntryFees);
     const affiliateCommissions = round2(base.affiliateCommissions);
     const w9Record = w9RecordFor(db, base.userId, year);
-    const hasW9 = isW9Complete(w9Record);
+    const walletVerified = base.userId === db.profile.id && db.wallet.w9Status === 'verified';
+    const hasW9 = isW9Complete(w9Record) || walletVerified;
     const w9Required = netWinnings >= threshold || affiliateCommissions >= threshold;
     const w9Status: W9TrackerRow['w9Status'] = hasW9
       ? 'on_file'
@@ -942,10 +957,18 @@ export function buildW9Tracker(db: AppDatabase, now = Date.now()): W9TrackerRow[
       .reduce((sum, item) => sum + item.amount, 0) +
       creatorCommissionsForYear(db, db.profile.id, year),
   );
+  // The wallet's annual_net_winnings is the canonical current-year figure when present;
+  // fall back to the transaction ledger calculation for legacy saved databases.
+  const rawWalletAnnualNet = Number(db.wallet.annualNetWinnings);
+  const computedDemoNet = round2(payoutsLive - entryFeesLive);
+  const demoNet =
+    db.wallet.annualNetWinnings !== undefined && Number.isFinite(rawWalletAnnualNet)
+      ? round2(rawWalletAnnualNet)
+      : computedDemoNet;
   pushRow({
     userId: db.profile.id,
     username: db.profile.username,
-    totalCashPayouts: payoutsLive,
+    totalCashPayouts: round2(entryFeesLive + demoNet),
     totalCashEntryFees: entryFeesLive,
     affiliateCommissions: affiliateLive,
   });

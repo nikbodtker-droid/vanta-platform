@@ -1391,6 +1391,31 @@ export type TestLoginPersona = 'owner' | 'creator' | 'vip' | 'free';
  * forecasts or historical commissions.
  */
 export function applyTestLoginPersona(db: AppDatabase, persona: TestLoginPersona, now = Date.now()): AppDatabase {
+  // Pre-seed every built-in 1-Click Test Login account as onboarded on the active Terms version.
+  const activeTerms = db.settings?.termsVersion?.trim() || '1.0';
+  db = {
+    ...db,
+    profile: {
+      ...db.profile,
+      onboarding_completed: true,
+      accepted_terms_version: activeTerms,
+      accepted_terms_at: db.profile.accepted_terms_at ?? now,
+      terms_esign_signature: db.profile.terms_esign_signature ?? db.profile.legalName ?? db.profile.username,
+      terms_esign_ip: db.profile.terms_esign_ip ?? '192.168.1.24',
+      terms_signature_history:
+        db.profile.terms_signature_history?.length
+          ? db.profile.terms_signature_history
+          : [
+              {
+                version: activeTerms,
+                signature: db.profile.terms_esign_signature ?? db.profile.legalName ?? db.profile.username,
+                signedAt: db.profile.accepted_terms_at ?? now,
+                ip: db.profile.terms_esign_ip ?? '192.168.1.24',
+                legalName: db.profile.legalName ?? db.profile.username,
+              },
+            ],
+    },
+  };
   const ownId = db.profile.id;
   const program = db.creatorProgram ?? emptyCreatorProgram();
   const existing = creatorPartnerForUser(db, ownId);

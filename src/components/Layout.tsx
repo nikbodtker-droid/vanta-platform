@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -35,7 +35,6 @@ import { NotificationBell } from './NotificationBell';
 import { PlayerMatchAlertsControl, PlayerMatchAlertsWatcher } from './PlayerMatchAlerts';
 import { SupabaseStatusBar } from './SupabaseStatusBar';
 import { OnboardingGate } from './OnboardingGate';
-import { ProfileDrawer } from './ProfileDrawer';
 import { DepositModal } from './DepositModal';
 import { WithdrawModal } from './WithdrawModal';
 import { VipModal } from './VipModal';
@@ -92,6 +91,9 @@ const CRUMB_LABELS: Record<string, string> = {
   terms: 'Terms of Service',
   admin: 'Staff Console',
 };
+
+const FOOTER_DISCLAIMER =
+  'All game titles and trademarks belong to their respective owners. VANTA is an independent skill-gaming platform and is not affiliated with or endorsed by any game publisher.';
 
 const TOAST_ICONS: Record<string, LucideIcon> = {
   success: CheckCircle2,
@@ -248,7 +250,8 @@ function Sidebar({ showConsole, actionCount }: { showConsole: boolean; actionCou
 }
 
 function TopBar() {
-  const { db, openDeposit, openProfile, openVip, geoAccess } = useApp();
+  const { db, openDeposit, openVip, geoAccess } = useApp();
+  const navigate = useNavigate();
   // When a Supabase session is active, the header shows the live wallet balances.
   const { walletState } = useBackend();
   const wallet = walletState ?? db.wallet;
@@ -284,7 +287,7 @@ function TopBar() {
                 <span className="wh-value credits">{money(wallet.playCredits)}</span>
               </span>
               <span className="wh-divider" aria-hidden="true" />
-              <span className="wh-item" title="Available Cash — withdrawable via PayPal or Venmo, spent second">
+              <span className="wh-item" title="Available Cash — withdrawable to your linked payout bank account, spent second">
                 <span className="wh-label">
                   <span className="wh-label-full">Available Cash</span>
                   <span className="wh-label-short">Cash</span>
@@ -323,9 +326,9 @@ function TopBar() {
           <button
             type="button"
             className={`profile-trigger ${isVip ? 'is-vip' : ''}`}
-            onClick={openProfile}
-            aria-label="Open player profile and gamertags"
-            title="Player profile"
+            onClick={() => navigate('/profile')}
+            aria-label="Open Player Profile"
+            title="Open Player Profile"
           >
             <Avatar name={db.profile.username} accent={db.profile.accent} size={36} />
             <span className="profile-online" aria-hidden="true" />
@@ -464,12 +467,14 @@ export function Layout() {
               )}
               <Outlet />
               <SupabaseStatusBar />
+              <footer className="app-footer" role="contentinfo">
+                <p>{FOOTER_DISCLAIMER}</p>
+              </footer>
             </main>
           </div>
           <BottomDock showConsole={showConsole} actionCount={actionCount} />
           <ToastStack />
           <PlayerMatchAlertsWatcher />
-          <ProfileDrawer />
           <DepositModal />
           <WithdrawModal />
           <VipModal />

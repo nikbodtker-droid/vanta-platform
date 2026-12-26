@@ -1,7 +1,17 @@
 import type { Session, User } from '@supabase/supabase-js';
 import { authCallbackFailure, supabase, supabaseConfig, supabaseConfigured } from './supabase';
-import type { EmergencyControls, StateModePermission, Transaction, TxStatus, TxType, WalletState } from '../types';
+import type {
+  EmergencyControls,
+  StateModePermission,
+  TermsEsignStaffRecord,
+  Transaction,
+  TxStatus,
+  TxType,
+  WalletState,
+} from '../types';
+import type { PrePlayOnboardingInput } from './prePlayOnboarding';
 import { notifyAiWorkerAwake } from './aiWorker';
+import { round2 } from './format';
 import { mapLiveWinReceipt, type WinReceipt } from './winReceipts';
 import { normalizeEmergencyControls, type CircuitBreakerKey } from './emergency';
 import {
@@ -44,6 +54,25 @@ export interface BackendProfile {
   /** 4-Step Launch Checklist persistence (migration 20261226000001). */
   launch_stream_test_passed_at?: string | null;
   launch_checklist_dismissed_at?: string | null;
+  /** 2-Step Pre-Play Onboarding Gate status (raw e-sign fields stay staff-only). */
+  onboarding_completed?: boolean;
+  accepted_terms_version?: string | null;
+  accepted_terms_at?: string | null;
+  date_of_birth?: string | null;
+  phone?: string | null;
+  legal_first_name?: string | null;
+  legal_last_name?: string | null;
+  verified_legal_name?: string | null;
+  residential_address?: string | null;
+  residential_city?: string | null;
+  residential_state?: string | null;
+  residential_zip?: string | null;
+}
+
+export interface PublicTerms {
+  version: string;
+  content: string;
+  updatedAt: string | null;
 }
 
 export interface BackendWallet {
@@ -51,10 +80,30 @@ export interface BackendWallet {
   play_credits_balance: number;
   available_balance: number;
   pending_ach_balance: number;
+  /** Deposited balance with 1x playthrough, spent before referral credits and withdrawable cash. */
+  unplayed_deposit_balance?: number;
+  /** Total playable balance (unplayed deposit + referral play credits + withdrawable). */
+  playable_balance?: number;
+  /** Explicit ledger bucket aliases. */
+  withdrawable_balance?: number;
+  referral_play_credits?: number;
   locked_escrow_balance: number;
   currency: string;
   withdrawals_this_month: number;
   withdrawal_month_key: string;
+  total_deposits?: number;
+  total_deposits_current_year?: number;
+  total_entry_fees_paid?: number;
+  total_gross_winnings?: number;
+  annual_net_winnings?: number;
+  w9_status?: 'not_required' | 'pending' | 'verified';
+  w9_signed_at?: string | null;
+  w9_signed_ip?: string | null;
+  w9_legal_name?: string | null;
+  w9_business_name?: string | null;
+  w9_tax_classification?: string | null;
+  w9_address?: string | null;
+  w9_tin_last4?: string | null;
 }
 
 export interface BackendLedgerRow {
@@ -219,7 +268,7 @@ const ERROR_MESSAGES: Array<[RegExp, string]> = [
   [/INSUFFICIENT_FUNDS|insufficient/i, 'Not enough funds in your wallet.'],
   [/BELOW_MIN_DEPOSIT/i, 'The deposit is below the minimum allowed amount.'],
   [/ABOVE_MAX_DEPOSIT/i, 'The deposit is above the maximum allowed amount.'],
-  [/BELOW_MIN_WITHDRAWAL/i, 'The withdrawal is below the minimum allowed amount.'],
+  [/BELOW_MIN_WITHDRAWAL|INVALID_AMOUNT/i, 'Enter a withdrawal amount greater than $0.00.'],
   [/DESTINATION_REQUIRED/i, 'Enter a valid withdrawal destination.'],
   [/AMOUNT_TOO_LOW_FOR_FEE/i, 'The withdrawal amount must be greater than the withdrawal fee.'],
   [/INVALID_METHOD/i, 'Choose a valid payment method.'],
@@ -237,6 +286,13 @@ const ERROR_MESSAGES: Array<[RegExp, string]> = [
   [/GEO_CHECK_REQUIRED/i, 'Your location check expired. Try again to run a fresh check.'],
   [/GEO_CHECK_FAILED/i, 'Location check is unavailable right now. Try again in a moment.'],
   [/STATE_MODE_LOCKED/i, 'This mode is restricted in your state.'],
+  [/PRePLAY_ONBOARDING_REQUIRED|PREPLAY_ONBOARDING_REQUIRED/i, 'Complete the 2-Step Pre-Play Onboarding and e-sign the current Terms & Skill-Gaming Rules first.'],
+  [/SIGNATURE_MISMATCH/i, 'Your Electronic Signature must match your verified legal first and last name.'],
+  [/UNDERAGE/i, 'You must be at least 18 years old to compete for cash prizes.'],
+  [/OWNER_REQUIRED/i, 'Only the platform Owner can publish Terms & Skill-Gaming Rules.'],
+  [/INVALID_TERMS_VERSION/i, 'Terms version must look like 1.0, 1.1 or 2.0.0.'],
+  [/TERMS_CONTENT_REQUIRED/i, 'Paste the Terms & Skill-Gaming Rules text before publishing.'],
+  [/TERMS_VERSION_UNCHANGED/i, 'Enter a new version tag to publish updated Terms.'],
   [/AUTH_REQUIRED|NOT_AUTHENTICATED|JWT|not authenticated/i, 'Sign in to continue.'],
   [/ACCOUNT_NOT_ACTIVE/i, 'Your account is not active. Contact support.'],
   [/ACCOUNT_LEVEL_TOO_LOW/i, 'Your account level is too low for this match.'],
@@ -680,6 +736,18 @@ function normalizeProfile(row: Record<string, unknown>): BackendProfile {
     created_at: String(row.created_at ?? new Date().toISOString()),
     launch_stream_test_passed_at: strOrNull(row.launch_stream_test_passed_at),
     launch_checklist_dismissed_at: strOrNull(row.launch_checklist_dismissed_at),
+    onboarding_completed: row.onboarding_completed === true,
+    accepted_terms_version: strOrNull(row.accepted_terms_version),
+    accepted_terms_at: strOrNull(row.accepted_terms_at),
+    date_of_birth: strOrNull(row.date_of_birth),
+    phone: strOrNull(row.phone),
+    legal_first_name: strOrNull(row.legal_first_name),
+    legal_last_name: strOrNull(row.legal_last_name),
+    verified_legal_name: strOrNull(row.verified_legal_name),
+    residential_address: strOrNull(row.residential_address),
+    residential_city: strOrNull(row.residential_city),
+    residential_state: strOrNull(row.residential_state),
+    residential_zip: strOrNull(row.residential_zip),
   };
 }
 
@@ -688,7 +756,9 @@ const PROFILE_COLUMNS_LEGACY =
 const PROFILE_COLUMNS_TWITCH = `${PROFILE_COLUMNS_LEGACY}, twitch_user_id, twitch_avatar_url, twitch_broadcaster_type, twitch_account_created_at`;
 const PROFILE_COLUMNS = `${PROFILE_COLUMNS_TWITCH}, in_game_gamertag`;
 const PROFILE_COLUMNS_LAUNCH = `${PROFILE_COLUMNS}, launch_stream_test_passed_at, launch_checklist_dismissed_at`;
-let profileColumnsTier: 0 | 1 | 2 | 3 | null = null;
+// Onboarding status columns only — raw e-sign fields are never selected for the player app.
+const PROFILE_COLUMNS_ONBOARDING = `${PROFILE_COLUMNS_LAUNCH}, onboarding_completed, accepted_terms_version, accepted_terms_at, date_of_birth, phone, legal_first_name, legal_last_name, verified_legal_name, residential_address, residential_city, residential_state, residential_zip`;
+let profileColumnsTier: 0 | 1 | 2 | 3 | 4 | null = null;
 
 /** True when PostgREST reports a missing column (migration not applied yet). */
 function isMissingColumnError(error: unknown): boolean {
@@ -702,7 +772,13 @@ function isMissingColumnError(error: unknown): boolean {
 
 export async function fetchMyProfile(userId: string): Promise<BackendProfile | null> {
   const sb = client();
-  const tiers = [PROFILE_COLUMNS_LAUNCH, PROFILE_COLUMNS, PROFILE_COLUMNS_TWITCH, PROFILE_COLUMNS_LEGACY] as const;
+  const tiers = [
+    PROFILE_COLUMNS_ONBOARDING,
+    PROFILE_COLUMNS_LAUNCH,
+    PROFILE_COLUMNS,
+    PROFILE_COLUMNS_TWITCH,
+    PROFILE_COLUMNS_LEGACY,
+  ] as const;
   let start = profileColumnsTier ?? 0;
   let { data, error } = await sb.from('profiles').select(tiers[start]).eq('id', userId).maybeSingle();
   while (error && isMissingColumnError(error) && start < tiers.length - 1) {
@@ -711,7 +787,7 @@ export async function fetchMyProfile(userId: string): Promise<BackendProfile | n
     ({ data, error } = await sb.from('profiles').select(tiers[start]).eq('id', userId).maybeSingle());
   }
   if (!error) {
-    profileColumnsTier = start as 0 | 1 | 2 | 3;
+    profileColumnsTier = start as 0 | 1 | 2 | 3 | 4;
   }
   if (error) fail(error);
   return data ? normalizeProfile(data as unknown as Record<string, unknown>) : null;
@@ -722,15 +798,47 @@ export async function fetchMyProfile(userId: string): Promise<BackendProfile | n
 /* ------------------------------------------------------------------ */
 
 function normalizeWallet(row: Record<string, unknown>): BackendWallet {
+  const playCredits = num(row.play_credits_balance);
+  const available = num(row.available_balance);
+  const unplayedDeposit = num(row.unplayed_deposit_balance);
+  const w9Raw = row.w9_status;
+  const w9Status =
+    w9Raw === 'verified' || w9Raw === 'pending' || w9Raw === 'not_required'
+      ? w9Raw
+      : undefined;
+  const signedRaw = row.w9_signed_at;
+  const signedAtMs =
+    typeof signedRaw === 'string' && Number.isFinite(Date.parse(signedRaw))
+      ? Date.parse(signedRaw)
+      : typeof signedRaw === 'number' && Number.isFinite(signedRaw)
+        ? signedRaw
+        : null;
   return {
     user_id: String(row.user_id ?? ''),
-    play_credits_balance: num(row.play_credits_balance),
-    available_balance: num(row.available_balance),
+    play_credits_balance: playCredits,
+    referral_play_credits: num(row.referral_play_credits, playCredits),
+    available_balance: available,
+    withdrawable_balance: num(row.withdrawable_balance, available),
     pending_ach_balance: num(row.pending_ach_balance),
+    unplayed_deposit_balance: unplayedDeposit,
+    playable_balance: num(row.playable_balance, playCredits + available + unplayedDeposit),
     locked_escrow_balance: num(row.locked_escrow_balance),
     currency: String(row.currency ?? 'USD'),
     withdrawals_this_month: num(row.withdrawals_this_month),
     withdrawal_month_key: String(row.withdrawal_month_key ?? ''),
+    total_deposits: num(row.total_deposits),
+    total_deposits_current_year: num(row.total_deposits_current_year),
+    total_entry_fees_paid: num(row.total_entry_fees_paid),
+    total_gross_winnings: num(row.total_gross_winnings),
+    annual_net_winnings: num(row.annual_net_winnings),
+    ...(w9Status ? { w9_status: w9Status } : {}),
+    w9_signed_at: signedAtMs !== null ? new Date(signedAtMs).toISOString() : null,
+    w9_signed_ip: strOrNull(row.w9_signed_ip),
+    w9_legal_name: strOrNull(row.w9_legal_name),
+    w9_business_name: strOrNull(row.w9_business_name),
+    w9_tax_classification: strOrNull(row.w9_tax_classification),
+    w9_address: strOrNull(row.w9_address),
+    w9_tin_last4: strOrNull(row.w9_tin_last4),
   };
 }
 
@@ -739,7 +847,7 @@ export async function fetchMyWallet(userId: string): Promise<BackendWallet | nul
   const { data, error } = await sb
     .from('wallets')
     .select(
-      'user_id, play_credits_balance, available_balance, pending_ach_balance, locked_escrow_balance, currency, withdrawals_this_month, withdrawal_month_key',
+      'user_id, play_credits_balance, available_balance, pending_ach_balance, unplayed_deposit_balance, playable_balance, withdrawable_balance, referral_play_credits, locked_escrow_balance, currency, withdrawals_this_month, withdrawal_month_key, total_deposits, total_deposits_current_year, total_entry_fees_paid, total_gross_winnings, annual_net_winnings, w9_status, w9_signed_at, w9_signed_ip, w9_legal_name, w9_business_name, w9_tax_classification, w9_address, w9_tin_last4',
     )
     .eq('user_id', userId)
     .maybeSingle();
@@ -985,7 +1093,7 @@ export async function fetchWithdrawalQuote(amount: number): Promise<WithdrawalQu
     playCreditsBalance: num(row.play_credits_balance),
     isVip: row.is_vip === true,
     taxYear: num(row.tax_year, new Date().getFullYear()),
-    w9Threshold: num(row.w9_threshold, 600),
+    w9Threshold: num(row.w9_threshold, 2000),
     netWinnings: num(row.net_winnings),
     affiliateCommissions: num(row.affiliate_commissions),
     creatorCommissionsYtd: num(row.creator_commissions),
@@ -997,12 +1105,17 @@ export async function fetchWithdrawalQuote(amount: number): Promise<WithdrawalQu
 
 export interface MyW9Input {
   legalName: string;
+  businessName?: string;
+  taxClassification?: string;
   address: string;
   tinLast4: string;
   entityType?: 'individual' | 'business';
+  signature?: string;
+  esignConsent?: boolean;
+  signerIp?: string;
 }
 
-/** Submit or update the signed-in player's digital Form W-9 (last 4 digits only). */
+/** Submit or update the signed-in player's electronic Form W-9 (last 4 digits only). */
 export async function submitMyW9(input: MyW9Input): Promise<void> {
   const sb = client();
   const { error } = await sb.rpc('submit_my_w9', {
@@ -1010,8 +1123,83 @@ export async function submitMyW9(input: MyW9Input): Promise<void> {
     p_address: input.address.trim(),
     p_tin_last4: input.tinLast4.trim(),
     p_entity_type: input.entityType === 'business' ? 'business' : 'individual',
+    p_business_name: input.businessName?.trim() || null,
+    p_tax_classification: input.taxClassification?.trim() || input.entityType || 'individual',
+    p_signature: input.signature?.trim() || input.legalName.trim(),
+    p_esign_consent: input.esignConsent !== false,
+    p_signer_ip: input.signerIp?.trim() || null,
   });
   if (error) rpcError(error);
+}
+
+/** Owner-only: update platform_settings.irs_w9_threshold and write IRS_THRESHOLD_UPDATED audit log. */
+export async function saveIrsW9Threshold(threshold: number, reason: string): Promise<void> {
+  const sb = client();
+  const { error } = await sb.rpc('set_irs_w9_threshold', {
+    p_threshold: threshold,
+    p_reason: reason,
+  });
+  if (error) rpcError(error);
+}
+
+/** Public active Terms & Skill-Gaming Rules (empty content until the Owner publishes). */
+export async function fetchPublicTerms(): Promise<PublicTerms> {
+  const sb = client();
+  const { data, error } = await sb.rpc('get_public_terms');
+  if (error) fail(error);
+  const row = (data ?? {}) as Record<string, unknown>;
+  return {
+    version: strOrNull(row.terms_version) ?? strOrNull(row.version) ?? '1.0',
+    content: typeof row.terms_content === 'string' ? row.terms_content : typeof row.content === 'string' ? row.content : '',
+    updatedAt: strOrNull(row.terms_updated_at) ?? strOrNull(row.updated_at),
+  };
+}
+
+/** Complete the 2-Step Pre-Play Onboarding Gate + capture the electronic signature record. */
+export async function completeProfileOnboarding(input: PrePlayOnboardingInput): Promise<BackendProfile | null> {
+  const sb = client();
+  const { data, error } = await sb.rpc('complete_preplay_onboarding', {
+    p_display_name: input.displayName.trim(),
+    p_date_of_birth: input.dateOfBirth.trim(),
+    p_legal_first_name: input.legalFirstName.trim(),
+    p_legal_last_name: input.legalLastName.trim(),
+    p_street: input.street.trim(),
+    p_city: input.city.trim(),
+    p_state: input.state.trim().toUpperCase(),
+    p_zip: input.zip.trim(),
+    p_phone: input.phone.trim(),
+    p_signature: input.signature.trim(),
+    p_esign_consent: input.termsAgreed === true,
+  });
+  if (error) rpcError(error);
+  const row = (data ?? {}) as Record<string, unknown>;
+  const profileRow = (row.profile ?? row) as Record<string, unknown>;
+  return normalizeProfile(profileRow);
+}
+
+/** Owner-only: publish Terms & Skill-Gaming Rules and append an immutable audit log row. */
+export async function savePlatformTerms(version: string, content: string, reason: string): Promise<PublicTerms> {
+  const sb = client();
+  const { data, error } = await sb.rpc('set_platform_terms', {
+    p_version: version.trim(),
+    p_content: content.trim(),
+    p_reason: reason.trim(),
+  });
+  if (error) rpcError(error);
+  const row = (data ?? {}) as Record<string, unknown>;
+  return {
+    version: strOrNull(row.terms_version) ?? strOrNull(row.version) ?? version.trim(),
+    content: typeof row.terms_content === 'string' ? row.terms_content : content.trim(),
+    updatedAt: strOrNull(row.terms_updated_at) ?? strOrNull(row.updated_at),
+  };
+}
+
+/** Staff-only (Owner, Manager, HR, Support) electronic signature verification record. */
+export async function fetchStaffPlayerTermsEsign(playerId: string): Promise<TermsEsignStaffRecord | null> {
+  const sb = client();
+  const { data, error } = await sb.rpc('staff_get_player_terms_esign', { p_player_id: playerId });
+  if (error) rpcError(error);
+  return data ? (data as TermsEsignStaffRecord) : null;
 }
 
 export interface CardSettlementResult {
@@ -1098,10 +1286,40 @@ const LEDGER_STATUS: Record<string, TxStatus> = {
 
 export function walletToState(wallet: BackendWallet | null): WalletState | null {
   if (!wallet) return null;
+  const signedRaw = wallet.w9_signed_at;
+  const signedAt =
+    typeof signedRaw === 'string' && Number.isFinite(Date.parse(signedRaw))
+      ? Date.parse(signedRaw)
+      : signedRaw && Number.isFinite(Number(signedRaw))
+        ? Number(signedRaw)
+        : null;
+  const unplayedDeposit = wallet.unplayed_deposit_balance ?? 0;
+  const playCredits = wallet.play_credits_balance;
+  const available = wallet.available_balance;
+  const totalGross = wallet.total_gross_winnings ?? 0;
+  const totalFees = wallet.total_entry_fees_paid ?? 0;
   return {
-    playCredits: wallet.play_credits_balance,
-    available: wallet.available_balance,
+    playCredits,
+    referralPlayCredits: wallet.referral_play_credits ?? playCredits,
+    available,
+    withdrawableBalance: wallet.withdrawable_balance ?? available,
     pendingAch: wallet.pending_ach_balance,
+    unplayedDeposit,
+    unplayedDepositBalance: unplayedDeposit,
+    playableBalance: wallet.playable_balance ?? playCredits + available + unplayedDeposit,
+    totalDeposits: wallet.total_deposits ?? 0,
+    totalDepositsCurrentYear: wallet.total_deposits_current_year ?? 0,
+    totalEntryFeesPaid: totalFees,
+    totalGrossWinnings: totalGross,
+    annualNetWinnings: wallet.annual_net_winnings ?? round2(totalGross - totalFees),
+    w9Status: wallet.w9_status ?? 'not_required',
+    w9SignedAt: signedAt,
+    w9SignedIp: wallet.w9_signed_ip ?? null,
+    w9LegalName: wallet.w9_legal_name ?? null,
+    w9BusinessName: wallet.w9_business_name ?? null,
+    w9TaxClassification: wallet.w9_tax_classification ?? null,
+    w9Address: wallet.w9_address ?? null,
+    w9TinLast4: wallet.w9_tin_last4 ?? null,
     withdrawalsThisMonth: wallet.withdrawals_this_month,
     withdrawalMonthKey: wallet.withdrawal_month_key,
   };
@@ -1132,9 +1350,24 @@ export function ledgerToTransactions(rows: BackendLedgerRow[]): Transaction[] {
       depositRaw === 'card' ? ('card' as const) : depositRaw === 'gocardless_ach' ? ('gocardless_ach' as const) : undefined;
     const clearsRaw = meta.clears_at_ms;
     const clearsAt = typeof clearsRaw === 'number' && Number.isFinite(clearsRaw) ? clearsRaw : undefined;
+    const eventType =
+      row.type === 'deposit_gocardless' || row.type === 'deposit_card'
+        ? ('deposit' as const)
+        : row.type === 'ach_fee'
+          ? ('processor_fee' as const)
+          : row.type === 'entry_lock'
+            ? ('match_entry' as const)
+            : row.type === 'prize_payout'
+              ? ('match_win' as const)
+              : row.type === 'platform_fee'
+                ? ('platform_fee' as const)
+                : row.type === 'withdrawal_request' || row.type === 'withdrawal_payout'
+                  ? ('withdrawal' as const)
+                  : undefined;
     return {
       id: row.id,
       type,
+      ...(eventType ? { eventType } : {}),
       title: row.title || row.type.replace(/_/g, ' '),
       detail: row.detail || '',
       amount: row.amount,

@@ -43,18 +43,26 @@ export interface LinkedGamertagSource {
   fallback: boolean;
 }
 
+type LinkedAccountsInput = Pick<UserProfile, 'linkedAccounts'> | Partial<Record<AccountKey, string | null>> | null | undefined;
+
+function linkedAccountsOf(input: LinkedAccountsInput): Partial<Record<AccountKey, string | null>> {
+  if (!input) return {};
+  if ('linkedAccounts' in input && input.linkedAccounts) return input.linkedAccounts;
+  return input as Partial<Record<AccountKey, string | null>>;
+}
+
 function trimmedLinkedValue(
-  profile: Pick<UserProfile, 'linkedAccounts'>,
+  input: LinkedAccountsInput,
   key: AccountKey,
 ): string | null {
-  const value = profile.linkedAccounts?.[key];
+  const value = linkedAccountsOf(input)[key];
   const clean = typeof value === 'string' ? value.trim() : '';
   return clean.length > 0 ? clean : null;
 }
 
 /** Resolve the effective linked ID for an account key, including PSN/Xbox reuse. */
 export function linkedGamertagSource(
-  profile: Pick<UserProfile, 'linkedAccounts'>,
+  profile: LinkedAccountsInput,
   key: AccountKey,
 ): LinkedGamertagSource | null {
   const candidates: AccountKey[] = [key, ...(PLATFORM_ID_FALLBACKS[key] ?? [])];
@@ -63,6 +71,27 @@ export function linkedGamertagSource(
     if (value) return { key: candidate, value, fallback: candidate !== key };
   }
   return null;
+}
+
+export interface EffectiveLinkedGamertag extends LinkedGamertagSource {
+  label: string;
+  game: string;
+}
+
+/** Every linked gamertag (including platform reuse) in catalog order. */
+export function effectiveLinkedGamertags(input: LinkedAccountsInput): EffectiveLinkedGamertag[] {
+  const result: EffectiveLinkedGamertag[] = [];
+  for (const key of Object.keys(ACCOUNT_META) as AccountKey[]) {
+    const resolved = linkedGamertagSource(input, key);
+    if (!resolved) continue;
+    const meta = ACCOUNT_META[key];
+    result.push({
+      ...resolved,
+      label: meta?.label ?? 'In-Game ID',
+      game: meta?.game ?? '',
+    });
+  }
+  return result;
 }
 
 /** Trimmed linked ID for the game's required account key, or null when empty. */

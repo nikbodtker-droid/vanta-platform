@@ -72,6 +72,10 @@ const TX_ICONS: Record<TxType, LucideIcon> = {
   adjustment: RotateCcw,
   false_report_penalty: Gavel,
   ban_forfeiture: Ban,
+  processor_fee: Percent,
+  match_entry: Ticket,
+  match_win: Trophy,
+  platform_fee: Percent,
 };
 
 const STATUS_TONE: Record<
@@ -206,7 +210,6 @@ export function WalletPage() {
   const feeIfWithdrawnNow = summary
     ? summary.fee
     : effectiveWithdrawalFee(usedThisMonth, isVip, settings, plan);
-  const minWithdrawal = summary ? summary.minWithdrawal : settings.minWithdrawal;
   const extraWithdrawalFee = summary ? summary.extraWithdrawalFee : settings.extraWithdrawalFee;
   // Staff withdrawal queues for other players live in the same table; the wallet shows only yours.
   const pendingWithdrawalsTotal = useLiveWallet
@@ -395,14 +398,14 @@ export function WalletPage() {
             <div className="balance-value">{money(available)}</div>
             <p className="balance-caption">
               Withdrawable cash — cleared deposits, match prizes and VIP affiliate commissions. Only
-              deducted for entries after Play Credits reach {money(0)}. Withdraw via PayPal or Venmo.
+              deducted for entries after Play Credits reach {money(0)}. Withdraw to your linked payout bank account.
             </p>
             <div className="balance-foot">
               <span>
                 <ShieldCheck size={14} /> Instant entry lock
               </span>
               <span>
-                <Banknote size={14} /> Withdraw from {useLiveWallet && !summary ? '—' : money(minWithdrawal)}
+                <Banknote size={14} /> Any positive amount · $0.00 minimum
               </span>
             </div>
           </div>

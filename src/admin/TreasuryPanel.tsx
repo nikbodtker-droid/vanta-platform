@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BadgeCheck,
+  Banknote,
   CheckCircle2,
   Clock,
   Cpu,
@@ -28,6 +29,8 @@ import {
 } from 'lucide-react';
 import type { W9VerificationStatus } from '../types';
 import { useApp } from '../context/AppContext';
+import { useBackend } from '../context/BackendContext';
+import { saveIrsW9Threshold } from '../lib/backend';
 import { Avatar, Modal, ModalClose } from '../components/ui';
 import { W9Form } from '../components/W9Form';
 import { pctLabel } from '../lib/fees';
@@ -45,6 +48,7 @@ import {
   computeOperatingExpenseTotals,
   computePlayerCustody,
   downloadCsv,
+  irsW9ThresholdOf,
   operatingExpenseForMonth,
   sweepStatusLabel,
   type OperatingExpenseFields,
@@ -123,6 +127,7 @@ export function TreasuryPanel() {
     setW9VerificationStatus,
     toast,
   } = useApp();
+  const backend = useBackend();
 
   const now = useMemo(() => Date.now(), [db]);
   const year = new Date(now).getFullYear();
@@ -132,7 +137,8 @@ export function TreasuryPanel() {
   const custodyAudit = useMemo(() => computeCustodyAuditCounters(db, now), [db, now]);
   const current = ledger.find((row) => row.isCurrent) ?? ledger[0];
   const ownerName = db.staff.find((member) => member.role === 'owner')?.name ?? 'Marcus Vale';
-  const threshold = db.treasury.w9Threshold;
+  const threshold = irsW9ThresholdOf(db);
+  const warningThreshold = round2(threshold * 0.8);
   const reportableRows = tracker.filter((row) => row.w9Required);
   const missingRows = tracker.filter((row) => row.payoutBlocked);
 
@@ -146,7 +152,7 @@ export function TreasuryPanel() {
   const [w9Target, setW9Target] = useState<W9TrackerRow | null>(null);
   const [trackerFilter, setTrackerFilter] = useState<TrackerFilter>('all');
   const [settingsDraft, setSettingsDraft] = useState({
-    w9Threshold: db.treasury.w9Threshold,
+    w9Threshold: irsW9ThresholdOf(db),
     payoutApiFee: db.treasury.payoutApiFee,
   });
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
@@ -177,10 +183,10 @@ export function TreasuryPanel() {
 
   useEffect(() => {
     setSettingsDraft({
-      w9Threshold: db.treasury.w9Threshold,
+      w9Threshold: irsW9ThresholdOf(db),
       payoutApiFee: db.treasury.payoutApiFee,
     });
-  }, [db.treasury.w9Threshold, db.treasury.payoutApiFee]);
+  }, [db.settings.irsW9Threshold, db.treasury.w9Threshold, db.treasury.payoutApiFee, db]);
 
   useEffect(() => {
     setExpenseDraft(operatingExpenseForMonth(db.treasury, current.monthKey));
@@ -188,12 +194,32 @@ export function TreasuryPanel() {
 
   if (viewRole !== 'owner') {
     return (
-      <Panel eyebrow="TREASURY & CPA TAX" title="Owner access required">
-        <p className="adm-hint">
-          Only the platform Owner can view Player Custody balances, Owner profit sweeps, W-9 records
-          and the annual 1099 tracker. Switch to Owner in the Demo View Switcher.
-        </p>
-      </Panel>
+      <div className="tr-shell">
+        <Panel eyebrow="TREASURY & CPA TAX" title="Owner access required">
+          <p className="adm-hint">
+            Only the platform Owner can view Player Custody balances, Owner profit sweeps, W-9 records
+            and the annual 1099 tracker. Switch to Owner in the Demo View Switcher.
+          </p>
+        </Panel>
+        <Panel
+          eyebrow="TREASURY & CPA TAX // READ-ONLY"
+          title="IRS W-9 & 1099 Reporting Threshold"
+          actions={
+            <StatusPill tone="cyan">
+              <Lock size={12} /> READ-ONLY · {viewRole.toUpperCase()} VIEW
+            </StatusPill>
+          }
+        >
+          <div className="tr-setting-card" aria-readonly="true">
+            <span className="eyebrow">IRS W-9 &amp; 1099 REPORTING THRESHOLD</span>
+            <strong>{money(threshold)} per calendar year</strong>
+            <span className="adm-hint">
+              80% early-warning trigger: {money(warningThreshold)}. Only the platform Owner can change
+              this setting in Treasury &amp; CPA Tax.
+            </span>
+          </div>
+        </Panel>
+      </div>
     );
   }
 
@@ -408,7 +434,7 @@ export function TreasuryPanel() {
   };
 
   const settingsDirty =
-    settingsDraft.w9Threshold !== db.treasury.w9Threshold ||
+    settingsDraft.w9Threshold !== threshold ||
     settingsDraft.payoutApiFee !== db.treasury.payoutApiFee;
 
   const exportProfitLoss = () => {
@@ -898,6 +924,43 @@ export function TreasuryPanel() {
                 <small>
                   {money(draftOpex.processorFees)} est. on {money(round2(draftOpex.depositVolume + draftOpex.vipBillings))}{' '}
                   deposits + VIP billings ({draftOpex.depositCount + draftOpex.vipCount} txns)
+                  {(savedExpense.processorFeeDeductions ?? 0) > 0 && (
+                    <>
+                      {' '}· Pass-through processor fees logged in Operating Deductions:{' '}
+                      {money(savedExpense.processorFeeDeductions ?? 0)}
+                    </>
+                  )}
+                </small>
+              </div>
+
+              <div className="tr-opex-item">
+                <span className="tr-opex-title">
+                  <Banknote size={14} /> Withdrawal Payment Processor Fees Absorbed by VANTA
+                </span>
+                <div className="tr-opex-fields">
+                  <label>
+                    <em>Paid withdrawals</em>
+                    <div className="tr-opex-input">
+                      <input type="number" value={current.payoutCount} readOnly aria-label="Paid withdrawals this month" />
+                    </div>
+                  </label>
+                  <label>
+                    <em>Absorbed total</em>
+                    <div className="tr-opex-input">
+                      <i>$</i>
+                      <input
+                        type="number"
+                        value={current.payoutApiFees}
+                        readOnly
+                        aria-label="Withdrawal Payment Processor fees absorbed by VANTA"
+                      />
+                    </div>
+                  </label>
+                </div>
+                <small>
+                  {current.payoutCount} paid withdrawal{current.payoutCount === 1 ? '' : 's'} ×{' '}
+                  {money(db.treasury.payoutApiFee)} Payment Processor fee paid by VANTA. Players see
+                  Withdrawal Fee: $0.00 (Covered by VANTA). Player Custody Liability unchanged.
                 </small>
               </div>
 
@@ -1411,8 +1474,8 @@ export function TreasuryPanel() {
       <Panel
         id="tr-treasury-settings"
         eyebrow="OWNER SETTINGS // TREASURY & CPA TAX"
-        title="W-9 reporting threshold & withdrawal API fee"
-        subtitle="The W-9 threshold defaults to $600.00. Change it any time; flagged accounts and the Annual 1099 CSV update immediately."
+        title="IRS W-9 & 1099 Reporting Threshold"
+        subtitle="Dynamic database-backed setting stored in platform_settings.irs_w9_threshold. Default $2,000.00. Change it any time; the player Withdraw modal, W-9 gate and 1099 CSV exports update immediately."
         actions={
           <StatusPill tone="emerald">
             <Settings size={12} /> OWNER ONLY
@@ -1421,7 +1484,7 @@ export function TreasuryPanel() {
       >
         <div className="tr-settings-grid">
           <label className="tr-setting-card">
-            <span className="eyebrow">W-9 / 1099 REPORTING THRESHOLD</span>
+            <span className="eyebrow">IRS W-9 &amp; 1099 REPORTING THRESHOLD</span>
             <div className="tr-setting-input">
               <i>$</i>
               <input
@@ -1429,7 +1492,7 @@ export function TreasuryPanel() {
                 type="number"
                 min={100}
                 max={10000}
-                step={25}
+                step={50}
                 value={settingsDraft.w9Threshold}
                 onChange={(event) =>
                   setSettingsDraft((prev) => ({
@@ -1439,13 +1502,21 @@ export function TreasuryPanel() {
                       : 0,
                   }))
                 }
-                aria-label="W-9 reporting threshold (USD)"
+                aria-label="IRS W-9 & 1099 Reporting Threshold (USD)"
               />
               <em>per calendar year</em>
             </div>
             <span className="adm-hint">
-              Default $600.00. When Net Prizes or Affiliate Commissions reach this amount, the
-              account is flagged W-9 Required.
+              Current active threshold: <strong>{money(threshold)}</strong> (default $2,000.00, step $50.00).
+              Auto-calculated 80% early-warning trigger:{' '}
+              <strong>{money(warningThreshold)}</strong>.
+              {settingsDraft.w9Threshold !== threshold && (
+                <> Draft trigger: {money(round2(Math.max(0, settingsDraft.w9Threshold) * 0.8))}.</>
+              )}
+            </span>
+            <span className="adm-hint">
+              Stored in platform_settings.irs_w9_threshold. When annual net winnings reach this amount,
+              the player's withdrawal is hard-locked until a verified Electronic Form W-9 is on file.
             </span>
           </label>
           <label className="tr-setting-card">
@@ -1479,7 +1550,7 @@ export function TreasuryPanel() {
             <span className="adm-hint">
               {db.treasury.updatedAt
                 ? `Last saved ${relativeTime(db.treasury.updatedAt)} by ${db.treasury.updatedBy}`
-                : 'Using defaults: $600.00 W-9 threshold · $0.25 withdrawal API fee'}
+                : 'Using defaults: $2,000.00 IRS W-9 threshold · $0.25 withdrawal API fee'}
             </span>
             <button
               type="button"
@@ -1487,7 +1558,7 @@ export function TreasuryPanel() {
               disabled={!settingsDirty}
               onClick={() => setSettingsDialogOpen(true)}
             >
-              <Save size={15} /> Save Treasury Settings
+              <Save size={15} /> Save IRS Threshold
             </button>
           </div>
         </div>
@@ -2027,14 +2098,14 @@ export function TreasuryPanel() {
       {/* ------------------------- Settings reason dialog --------------------- */}
       <ReasonDialog
         open={settingsDialogOpen}
-        title="Save Treasury & CPA Tax settings"
+        title="Save IRS W-9 & 1099 Reporting Threshold"
         description={
           settingsDirty
-            ? `This updates the W-9 reporting threshold (${money(db.treasury.w9Threshold)} → ${money(settingsDraft.w9Threshold)}) and withdrawal API fee (${money(db.treasury.payoutApiFee)} → ${money(settingsDraft.payoutApiFee)}) live across the W-9 gate, Custody card, Owner profit card, ledger and CSV exports.`
+            ? `This updates platform_settings.irs_w9_threshold (${money(threshold)} → ${money(settingsDraft.w9Threshold)}) with an 80% early-warning trigger at ${money(round2(Math.max(0, settingsDraft.w9Threshold) * 0.8))} and withdrawal API fee (${money(db.treasury.payoutApiFee)} → ${money(settingsDraft.payoutApiFee)}). The player Withdraw modal, W-9 lock, Withdrawals Queue and 1099 CSV exports update immediately.`
             : ''
         }
-        confirmLabel="Save Treasury settings"
-        placeholder="e.g. CPA confirmed $600.00 reporting threshold for the current tax year."
+        confirmLabel="Save IRS Threshold"
+        placeholder="e.g. CPA confirmed the updated IRS reporting threshold for this tax year."
         onConfirm={(reason) => {
           const result = saveTreasurySettings(
             {
@@ -2043,6 +2114,16 @@ export function TreasuryPanel() {
             },
             reason,
           );
+          if (result.ok && backend.signedIn && settingsDraft.w9Threshold !== threshold) {
+            void saveIrsW9Threshold(settingsDraft.w9Threshold, reason).catch((error) => {
+              toast(
+                error instanceof Error && error.message
+                  ? error.message
+                  : 'Could not persist the IRS threshold to platform_settings.',
+                'error',
+              );
+            });
+          }
           return result.ok ? null : result.error ?? 'Could not save Treasury settings.';
         }}
         onClose={() => setSettingsDialogOpen(false)}

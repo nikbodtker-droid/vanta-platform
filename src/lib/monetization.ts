@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import { monthKey, round2 } from './format';
 import { h2hFeeAmount, pctLabel } from './fees';
+import { addEntryFeeTotals, syncWalletLedger } from './walletLedger';
 
 /**
  * Defaults mirror the seeded `monetization_settings` row. Live math always
@@ -27,7 +28,7 @@ export const DEFAULT_VIP_PERKS: VipPerk[] = [
     id: 'perk_withdrawals',
     icon: 'banknote',
     label: 'Unlimited Free Standard Withdrawals',
-    detail: 'Withdraw to PayPal or Venmo as often as you like — no extra withdrawal fees, ever.',
+    detail: 'Withdraw to your linked payout bank account as often as you like — no extra withdrawal fees, ever.',
     enabled: true,
   },
   {
@@ -77,29 +78,42 @@ export function bucketLongLabel(bucket: PayoutBucket): string {
 }
 
 /* ------------------------------------------------------------------ */
-/* Priority spend: Play Credits first, then Available Cash            */
+/* Priority spend: unplayed deposit (1x) -> referral credits -> cash  */
 /* ------------------------------------------------------------------ */
 
+export type SpendWallet = Pick<WalletState, 'playCredits' | 'available'> & {
+  unplayedDeposit?: number;
+  playableBalance?: number;
+};
+
 export interface SpendPreview extends SpendSplit {
+  unplayedDeposit: number;
   amount: number;
   shortfall: number;
   ok: boolean;
 }
 
-/** Split `amount` across Play Credits first, then Available Cash. */
-export function spendPreview(
-  wallet: Pick<WalletState, 'playCredits' | 'available'>,
-  amount: number,
-): SpendPreview {
+const depositOf = (wallet: { unplayedDeposit?: number }): number =>
+  Math.max(0, round2(wallet.unplayedDeposit ?? 0));
+
+const playableOf = (wallet: SpendWallet): number =>
+  round2(depositOf(wallet) + Math.max(0, round2(wallet.playCredits)) + Math.max(0, round2(wallet.available)));
+
+/** Split `amount` across unplayed deposit first, then referral Play Credits, then withdrawable cash. */
+export function spendPreview(wallet: SpendWallet, amount: number): SpendPreview {
   const total = Math.max(0, round2(amount));
+  const deposit = depositOf(wallet);
   const credits = Math.max(0, round2(wallet.playCredits));
   const cash = Math.max(0, round2(wallet.available));
-  const fromPlayCredits = round2(Math.min(credits, total));
-  const remaining = round2(total - fromPlayCredits);
+  const fromDeposit = round2(Math.min(deposit, total));
+  const afterDeposit = round2(total - fromDeposit);
+  const fromPlayCredits = round2(Math.min(credits, afterDeposit));
+  const remaining = round2(afterDeposit - fromPlayCredits);
   const fromCash = round2(Math.min(cash, remaining));
   const shortfall = round2(Math.max(0, remaining - fromCash));
   return {
     amount: total,
+    unplayedDeposit: fromDeposit,
     playCredits: fromPlayCredits,
     cash: fromCash,
     shortfall,
@@ -107,80 +121,85 @@ export function spendPreview(
   };
 }
 
-/** Apply a spend split to the wallet buckets. */
-export function applySpend<T extends Pick<WalletState, 'playCredits' | 'available'>>(
-  wallet: T,
-  split: SpendSplit,
-): T {
-  return {
+/** Apply a spend split to the wallet buckets and reduce the playable total. */
+export function applySpend<T extends SpendWallet>(wallet: T, split: SpendSplit): T {
+  const usedDeposit = round2(Math.max(0, split.unplayedDeposit ?? 0));
+  const spent = round2(usedDeposit + split.playCredits + split.cash);
+  const next: T = {
     ...wallet,
+    unplayedDeposit: Math.max(0, round2(depositOf(wallet) - usedDeposit)),
     playCredits: Math.max(0, round2(wallet.playCredits - split.playCredits)),
     available: Math.max(0, round2(wallet.available - split.cash)),
   };
+  if (wallet.playableBalance !== undefined) {
+    next.playableBalance = Math.max(0, round2(wallet.playableBalance - spent));
+  }
+  return syncWalletLedger(addEntryFeeTotals(next, spent));
 }
 
 /** Credit `amount` into a bucket. */
-export function creditBucket<T extends Pick<WalletState, 'playCredits' | 'available'>>(
-  wallet: T,
-  bucket: PayoutBucket,
-  amount: number,
-): T {
+export function creditBucket<T extends SpendWallet>(wallet: T, bucket: PayoutBucket, amount: number): T {
   if (amount <= 0) return wallet;
-  return bucket === 'play_credits'
-    ? { ...wallet, playCredits: round2(wallet.playCredits + amount) }
-    : { ...wallet, available: round2(wallet.available + amount) };
+  const next: T =
+    bucket === 'play_credits'
+      ? { ...wallet, playCredits: round2(wallet.playCredits + amount) }
+      : { ...wallet, available: round2(wallet.available + amount) };
+  if (wallet.playableBalance !== undefined) {
+    next.playableBalance = round2(wallet.playableBalance + amount);
+  }
+  return syncWalletLedger(next);
 }
 
 /**
- * Refund an entry exactly as it was funded: the Play Credits part goes back to
- * Play Credits, the cash part back to Available Cash. Legacy entries without a
- * recorded split fall back to `fallbackBucket`.
+ * Refund an entry exactly as it was funded: deposit back to unplayed deposit,
+ * Play Credits back to play credits, and cash back to withdrawable cash.
  */
-export function refundSplit<T extends Pick<WalletState, 'playCredits' | 'available'>>(
+export function refundSplit<T extends SpendWallet>(
   wallet: T,
   amount: number,
   split: SpendSplit | null | undefined,
   fallbackBucket: PayoutBucket = 'available_cash',
 ): T {
   if (!split) return creditBucket(wallet, fallbackBucket, round2(amount));
-  let next = { ...wallet };
-  if (split.playCredits > 0) {
-    next = { ...next, playCredits: round2(next.playCredits + split.playCredits) };
+  const depositPart = round2(Math.max(0, split.unplayedDeposit ?? 0));
+  const creditsPart = round2(Math.max(0, split.playCredits));
+  const cashPart = round2(Math.max(0, split.cash));
+  const next: T = {
+    ...wallet,
+    unplayedDeposit: round2(depositOf(wallet) + depositPart),
+    playCredits: round2(wallet.playCredits + creditsPart),
+    available: round2(wallet.available + cashPart),
+  };
+  if (wallet.playableBalance !== undefined) {
+    next.playableBalance = round2(wallet.playableBalance + depositPart + creditsPart + cashPart);
   }
-  if (split.cash > 0) {
-    next = { ...next, available: round2(next.available + split.cash) };
-  }
-  return next;
+  return syncWalletLedger(next);
 }
 
 /**
- * Human copy for an entry split, e.g. `Using $3.50 Play Credits first + $6.50 Available Cash`.
+ * Human copy for an entry split, e.g. `Using $2.00 Unplayed Deposit + $3.50 Play Credits + $6.50 Available Cash`.
  * A `$0` total is a free entry; a positive total that the split does not cover is a shortfall.
  */
 export function splitSentence(split: SpendSplit | null | undefined, total?: number): string {
+  const deposit = round2(split?.unplayedDeposit ?? 0);
   const credits = round2(split?.playCredits ?? 0);
   const cash = round2(split?.cash ?? 0);
-  const covered = round2(credits + cash);
+  const covered = round2(deposit + credits + cash);
   const due = total === undefined ? covered : round2(total);
   if (due <= 0) return 'Free entry — no wallet deduction';
   if (covered <= 0) {
-    return 'No balance available — Play Credits and Available Cash are both $0.00';
+    return 'No balance available — Unplayed Deposit, Play Credits and Available Cash are all $0.00';
   }
+  const parts: string[] = [];
+  if (deposit > 0) parts.push(`${fmt(deposit)} Unplayed Deposit`);
+  if (credits > 0) parts.push(`${fmt(credits)} Play Credits`);
+  if (cash > 0) parts.push(`${fmt(cash)} Available Cash`);
+  const base = `Using ${parts.join(' + ')}`;
   if (covered < due - 0.004) {
     const short = round2(due - covered);
-    const base =
-      credits > 0 && cash > 0
-        ? `Using ${fmt(credits)} Play Credits first + ${fmt(cash)} Available Cash`
-        : credits > 0
-          ? `Using ${fmt(credits)} Play Credits first (non-withdrawable)`
-          : `Using ${fmt(cash)} Available Cash`;
     return `${base} · shortfall of ${fmt(short)} — add funds to lock this entry`;
   }
-  if (credits > 0 && cash > 0) {
-    return `Using ${fmt(credits)} Play Credits first + ${fmt(cash)} Available Cash`;
-  }
-  if (credits > 0) return `Using ${fmt(credits)} Play Credits first (non-withdrawable)`;
-  return `Using ${fmt(cash)} Available Cash`;
+  return base;
 }
 
 function fmt(value: number): string {

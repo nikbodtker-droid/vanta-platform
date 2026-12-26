@@ -256,6 +256,7 @@ export function creditMockMatchWinner(
     nowTx.push({
       id: uid('tx'),
       type: 'winnings',
+      eventType: 'match_win',
       title: `Dispute award prize · ${dispute.id}`,
       detail: `@${captain.username} (captain ${money(split.captainPayout)}) + @${mate.username} (teammate ${money(split.teammatePayout)}) · ${money(preview.pot)} pool − ${money(preview.platformFee)} (${pctLabel(preview.platformFeePct)} platform fee) = ${money(preview.netPrize)} net team prize.`,
       amount: preview.netPrize,
@@ -272,6 +273,7 @@ export function creditMockMatchWinner(
     nowTx.push({
       id: uid('tx'),
       type: 'winnings',
+      eventType: 'match_win',
       title: `Dispute award prize · ${dispute.id}`,
       detail: `@${winner.username} · ${money(preview.pot)} pool − ${money(preview.platformFee)} (${pctLabel(preview.platformFeePct)} platform fee) = ${money(preview.netPrize)} net prize credited to Available Cash.`,
       amount: preview.netPrize,
@@ -336,7 +338,7 @@ export function previewCheaterAction(
     (row) => row.playerId === culprit.id || row.username.toLowerCase() === culprit.username.toLowerCase(),
   );
   const walletBalance = isDemoCulprit
-    ? round2(db.wallet.available + db.wallet.playCredits)
+    ? round2((db.wallet.unplayedDeposit ?? 0) + db.wallet.available + db.wallet.playCredits)
     : round2(sanction?.walletBalance ?? 0);
   const open = openWithdrawalsFor(db, culprit.id, culprit.username);
   const openTotal = round2(open.reduce((sum, item) => sum + item.amount, 0));
@@ -497,7 +499,7 @@ export function confirmCheaterCustody(
     (row) => row.playerId === culprit.id || row.username.toLowerCase() === culprit.username.toLowerCase(),
   );
   const forfeited = isDemoCulprit
-    ? round2(next.wallet.available + next.wallet.playCredits)
+    ? round2((next.wallet.unplayedDeposit ?? 0) + next.wallet.available + next.wallet.playCredits)
     : round2(sanction?.walletBalance ?? 0);
   const blacklist = buildCustodyBlacklist(next, culprit, isDemoCulprit, now);
   const enforcementId = uid('enf');

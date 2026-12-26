@@ -169,10 +169,25 @@ import {
 import { appendGeoAttempt, GEO_HOLD_LABEL } from '../lib/geoCompliance';
 import { getGeoDemoConfig } from '../lib/geoDemo';
 import {
+  completeProfileOnboarding as completeProfileOnboardingLive,
   requestDeposit as requestDepositRpc,
   requestWithdrawal as requestWithdrawalRpc,
+  savePlatformTerms as savePlatformTermsLive,
   syncTournamentWakeSchedule,
 } from '../lib/backend';
+import {
+  activeTermsVersion,
+  demoEsignIp,
+  fullLegalName,
+  getLivePrePlayProfile,
+  getLiveTerms,
+  needsPrePlayOnboarding,
+  publishLivePrePlayProfile,
+  publishLiveTerms,
+  validatePrePlayOnboarding,
+  type PrePlayOnboardingInput,
+  type PrePlayOnboardingMode,
+} from '../lib/prePlayOnboarding';
 import { createTournamentScheduleMirror, type TournamentScheduleSource } from '../lib/tournamentScheduleMirror';
 import {
   isLiveGeoActive,
@@ -196,7 +211,8 @@ import {
 import { notifyAiWorkerAwake } from '../lib/aiWorker';
 import { depositPausedNotice, emergencyControlsOf, entryPausedNotice } from '../lib/emergency';
 import { normalizeLaunchChecklist } from '../lib/launchChecklist';
-import { normalizeTreasury, w9PayoutBlockReason } from '../lib/treasury';
+import { normalizeOperatingExpenseEntry, normalizeTreasury, w9PayoutBlockReason } from '../lib/treasury';
+import { addDepositTotals, syncWalletLedger } from '../lib/walletLedger';
 import { can, roleLabel, type Permission } from '../lib/rbac';
 import {
   addBusinessDays,
@@ -284,6 +300,7 @@ import {
   opSaveMatchRules,
   opSaveMonetization,
   opSaveOperatingExpense,
+  opPublishPlatformTerms,
   opSaveRulebookTemplate,
   opSaveSettings,
   opSaveStateCompliance,
@@ -304,6 +321,7 @@ import {
   type OperatingExpenseInput,
   type OpResult,
   type OwnerTransferInput,
+  type PublishPlatformTermsInput,
   type PublishRulebookInput,
   type TreasurySettingsInput,
   type W9SubmitInput,
@@ -330,6 +348,7 @@ export interface EntryResult {
     | 'conflict'
     | 'teammate'
     | 'terms'
+    | 'onboarding'
     | 'maintenance';
   /** Player-facing explanation when the account is suspended, banned, on cooldown or geo-blocked. */
   blocked?: string;
@@ -372,6 +391,9 @@ interface UiState {
   vipOpen: boolean;
   /** VPN / state / verification modal shown when a paid action is blocked. */
   geoNotice: GeoNoticeState | null;
+  /** Mandatory 2-Step Pre-Play Onboarding Gate / returning-player Terms re-sign modal. */
+  prePlayOpen: boolean;
+  prePlayMode: PrePlayOnboardingMode | null;
 }
 
 export interface DepositResult {
@@ -466,6 +488,17 @@ interface AppContextValue {
   setLinkedAccount: (key: AccountKey, value: string | null) => void;
   openDeposit: (note?: string | null, preset?: number | null) => void;
   closeDeposit: () => void;
+  /** Intercept deposit / H2H creation / acceptance / tournament entry until onboarded on active Terms. */
+  ensurePrePlayOnboarding: () => boolean;
+  closePrePlayOnboarding: () => void;
+  completePrePlayOnboarding: (
+    input: PrePlayOnboardingInput,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  /** Owner-only: publish Terms & Skill-Gaming Rules version/content with immutable audit log entry. */
+  publishPlatformTerms: (
+    input: PublishPlatformTermsInput,
+    reason: string,
+  ) => Promise<StaffActionResult>;
   openWithdraw: () => void;
   closeWithdraw: () => void;
   openProfile: () => void;
@@ -800,6 +833,9 @@ function loadDatabase(): AppDatabase {
     parsed.launchChecklist = normalizeLaunchChecklist(parsed.launchChecklist);
     parsed.settings = {
       ...parsed.settings,
+      termsVersion: parsed.settings.termsVersion?.trim() || '1.0',
+      termsContent: parsed.settings.termsContent ?? '',
+      termsUpdatedAt: parsed.settings.termsUpdatedAt ?? null,
       emergency: emergencyControlsOf(parsed.settings),
     };
     parsed.matches = parsed.matches.map((match) => {
@@ -936,6 +972,14 @@ function loadDatabase(): AppDatabase {
     };
     // Backfill Owner Treasury & CPA Tax records (sweeps, W-9s, 1099 baselines).
     parsed.treasury = normalizeTreasury(parsed.treasury, Date.now());
+    // platform_settings.irs_w9_threshold is the source of truth; default $2,000.00.
+    const savedIrsThreshold = Number(parsed.settings?.irsW9Threshold);
+    parsed.settings = {
+      ...parsed.settings,
+      irsW9Threshold:
+        Number.isFinite(savedIrsThreshold) && savedIrsThreshold >= 0 ? round2(savedIrsThreshold) : 2000,
+    };
+    parsed.treasury.w9Threshold = parsed.settings.irsW9Threshold;
     const key = monthKey();
     if (parsed.wallet.withdrawalMonthKey !== key) {
       parsed.wallet.withdrawalsThisMonth = 0;
@@ -1102,6 +1146,7 @@ function makeEntryTx(
   return {
     id: uid('tx'),
     type: 'entry',
+    eventType: 'match_entry',
     title,
     detail: `${detail}${suffix}`,
     amount: -round2(amount),
@@ -1207,6 +1252,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     profileOpen: false,
     vipOpen: false,
     geoNotice: null,
+    prePlayOpen: false,
+    prePlayMode: null,
   });
   const geoBootRef = useRef(false);
   const autoStartNotifiedRef = useRef<Set<string>>(new Set());
@@ -1239,6 +1286,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  const ensurePrePlayOnboarding = useCallback((): boolean => {
+    const current = dbRef.current;
+    const live = isLiveGeoActive();
+    const termsVersion = live ? getLiveTerms().version : activeTermsVersion(current.settings);
+    const status = live
+      ? getLivePrePlayProfile()
+      : {
+          onboarding_completed: current.profile.onboarding_completed,
+          accepted_terms_version: current.profile.accepted_terms_version,
+        };
+    const mode = needsPrePlayOnboarding(status, termsVersion);
+    if (!mode) return true;
+    setUi((prev) => ({ ...prev, prePlayOpen: true, prePlayMode: mode }));
+    return false;
+  }, []);
+
+  const closePrePlayOnboarding = useCallback(() => {
+    setUi((prev) => ({ ...prev, prePlayOpen: false, prePlayMode: null }));
+  }, []);
 
   const toastAffiliateCredits = useCallback(
     (credits: AffiliateCreditNotice[]) => {
@@ -1598,6 +1665,138 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [toast],
   );
 
+  const completePrePlayOnboarding = useCallback(
+    async (input: PrePlayOnboardingInput): Promise<{ ok: boolean; error?: string }> => {
+      if (isLiveGeoActive()) {
+        try {
+          const updated = await completeProfileOnboardingLive(input);
+          if (updated) {
+            publishLivePrePlayProfile(updated);
+          }
+          window.dispatchEvent(new Event('vanta:onboarding-updated'));
+          setUi((prev) => ({ ...prev, prePlayOpen: false, prePlayMode: null }));
+          toast('Pre-Play Onboarding complete. Electronic signature recorded.', 'success');
+          return { ok: true };
+        } catch (error) {
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : 'Could not save your onboarding record. Try again.',
+          };
+        }
+      }
+      const current = dbRef.current;
+      const version = activeTermsVersion(current.settings);
+      const isReturning = current.profile.onboarding_completed === true;
+      const stateCode = (input.state.trim() || current.profile.residential_state || current.profile.stateCode || '').toUpperCase();
+      const fallbackName =
+        current.profile.verified_legal_name ||
+        current.profile.legalName ||
+        fullLegalName(input) ||
+        current.profile.username;
+      if (isReturning) {
+        if (!input.termsAgreed) {
+          return { ok: false, error: 'Review and agree to the Terms & Skill-Gaming Rules before continuing.' };
+        }
+        const signatureClean = input.signature.trim().replace(/\s+/g, ' ').toLowerCase();
+        if (!signatureClean || signatureClean !== fallbackName.trim().replace(/\s+/g, ' ').toLowerCase()) {
+          return {
+            ok: false,
+            error: 'Your Electronic Signature must match your verified legal first and last name.',
+          };
+        }
+      } else {
+        const validation = validatePrePlayOnboarding(input, version);
+        if (validation) return { ok: false, error: validation };
+      }
+      const requestedPerm = statePermissionFor(current.stateCompliance, stateCode);
+      if (stateCode && stateSiteBlocked(requestedPerm)) {
+        return {
+          ok: false,
+          error: stateBlockedMessage(stateNameFor(stateCode) || 'your state'),
+        };
+      }
+      if (current.geolocation.simulation === 'VPN') {
+        return { ok: false, error: VPN_BLOCK_MESSAGE };
+      }
+      const now = Date.now();
+      const legalName = isReturning ? fallbackName : fullLegalName(input);
+      const signature = input.signature.trim();
+      const ip = demoEsignIp(`${current.profile.id}:${legalName}:${now}`);
+      const record = {
+        version,
+        signature,
+        signedAt: now,
+        ip,
+        legalName,
+      };
+      const check = buildGeolocationCheck(current, {
+        simulationOverride: 'auto',
+        stateOverride: stateCode,
+      });
+      const probeDb: AppDatabase = {
+        ...current,
+        onboarding: { ...current.onboarding, completed: true, stateCode },
+        profile: { ...current.profile, stateCode },
+        geolocation: { ...current.geolocation, simulation: 'auto', current: check },
+      };
+      const access = evaluateGeoAccess(probeDb, 'deposit', null);
+      const log = buildGeolocationLog(current, check, 'login', access.allowed, {
+        reason: access.reason,
+        now: check.checkedAt,
+      });
+      const perm = statePermissionFor(current.stateCompliance, stateCode);
+      setDb((prev) => {
+        const history = [
+          ...(prev.profile.terms_signature_history ?? []).filter((item) => item.version !== version),
+          record,
+        ];
+        return {
+          ...prev,
+          onboarding: {
+            completed: true,
+            ageConfirmed: true,
+            stateCode,
+            eligible: stateAllowsPaidPlay(perm),
+            confirmedAt: now,
+          },
+          profile: {
+            ...prev.profile,
+            displayName: input.displayName.trim() || prev.profile.displayName || prev.profile.username,
+            legalName,
+            legal_first_name: input.legalFirstName.trim() || prev.profile.legal_first_name || legalName.split(' ')[0] || '',
+            legal_last_name:
+              input.legalLastName.trim() ||
+              prev.profile.legal_last_name ||
+              legalName.split(' ').slice(1).join(' '),
+            verified_legal_name: legalName,
+            date_of_birth: input.dateOfBirth.trim() || prev.profile.date_of_birth || null,
+            phone: input.phone.trim() || prev.profile.phone || null,
+            residential_address: input.street.trim() || prev.profile.residential_address || null,
+            residential_city: input.city.trim() || prev.profile.residential_city || null,
+            residential_state: stateCode || prev.profile.residential_state || null,
+            residential_zip: input.zip.trim() || prev.profile.residential_zip || null,
+            stateCode: stateCode || prev.profile.stateCode,
+            onboarding_completed: true,
+            accepted_terms_version: version,
+            accepted_terms_at: now,
+            terms_esign_signature: signature,
+            terms_esign_ip: ip,
+            terms_signature_history: history,
+          },
+          geolocation: {
+            simulation: 'auto',
+            current: check,
+            logs: [log, ...prev.geolocation.logs].slice(0, MAX_GEOLOCATION_LOGS),
+          },
+        };
+      });
+      setUi((prev) => ({ ...prev, prePlayOpen: false, prePlayMode: null }));
+      toast(`Pre-Play Onboarding complete. Terms & Skill-Gaming Rules v${version} signed.`, 'success');
+      return { ok: true };
+    },
+    [toast],
+  );
+
   const completeStreamCheck = useCallback((label: string) => {
     setDb((prev) => {
       const state = normalizeLaunchChecklist(prev.launchChecklist);
@@ -1636,6 +1835,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       profileOpen: false,
       vipOpen: false,
       geoNotice: null,
+      prePlayOpen: false,
+      prePlayMode: null,
     });
     setToasts([]);
     setViewingAsPartnerId(null);
@@ -1666,6 +1867,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const live = liveAccessFor('deposit', null);
       if (live) {
         if (live.allowed || live.reason === 'unverified') {
+          if (!ensurePrePlayOnboarding()) return;
           // Opening the form does not move money. Submit Deposit runs a fresh
           // geo-check right before request_deposit.
           setUi((prev) => ({
@@ -1691,6 +1893,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       // Before a paid deposit: fresh IP + VPN check, then state paid-mode check.
       if (!guardPaidAction('deposit', null, 'deposit').allowed) return;
+      if (!ensurePrePlayOnboarding()) return;
       setUi((prev) => ({
         ...prev,
         depositOpen: true,
@@ -1698,7 +1901,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         depositPreset: preset,
       }));
     },
-    [guardPaidAction],
+    [guardPaidAction, ensurePrePlayOnboarding],
   );
   const closeDeposit = useCallback(() => {
     setUi((prev) => ({ ...prev, depositOpen: false, depositNote: null, depositPreset: null }));
@@ -1747,6 +1950,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const current = dbRef.current;
       const blocked = accountBlockReason(current);
       if (blocked) return { ok: false, reason: 'blocked', blocked };
+      if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
       // Owner emergency circuit breaker: paid H2H entries pause; free/Play-Credit entries stay open.
       const pauseNotice = entryPausedNotice(emergencyControlsOf(current.settings), config.entryFee, current.wallet);
       if (pauseNotice) return { ok: false, reason: 'maintenance', message: pauseNotice };
@@ -1762,7 +1966,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!preview.ok) {
         return { ok: false, reason: 'insufficient' };
       }
-      const split: SpendSplit = { playCredits: preview.playCredits, cash: preview.cash };
+      const split: SpendSplit = { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash };
       const matchId = uid('m');
       const roomCode = makeRoomCode();
       const restrictedTeams = sanitizeRestrictedTeams(gameConfig, formatConfig, config.restrictedTeams);
@@ -1805,6 +2009,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const current = dbRef.current;
     const blocked = accountBlockReason(current);
     if (blocked) return { ok: false, reason: 'blocked', blocked };
+    if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
     if (!guardPaidAction('paid_h2h', null, 'accept_h2h').allowed) return { ok: false, reason: 'geo' };
     const challenge = current.challenges.find(
       (item) => item.id === challengeId && item.status === 'open',
@@ -1832,7 +2037,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!preview.ok) {
       return { ok: false, reason: 'insufficient' };
     }
-    const split: SpendSplit = { playCredits: preview.playCredits, cash: preview.cash };
+    const split: SpendSplit = { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash };
 
     const matchId = uid('m');
     const roomCode = makeRoomCode();
@@ -1890,6 +2095,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const current = dbRef.current;
     const blocked = accountBlockReason(current);
     if (blocked) return { ok: false, reason: 'blocked', blocked };
+    if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
     // Before creating a paid H2H match: IP + VPN check and state Paid H2H permission.
     if (!guardPaidAction('paid_h2h', null, 'create_h2h').allowed) return { ok: false, reason: 'geo' };
     if (
@@ -1916,7 +2122,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!preview.ok) {
       return { ok: false, reason: 'insufficient' };
     }
-    const split: SpendSplit = { playCredits: preview.playCredits, cash: preview.cash };
+    const split: SpendSplit = { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash };
     const matchId = uid('m');
     const roomCode = makeRoomCode();
     const platform: PlatformId = input.platforms.includes('Crossplay')
@@ -1989,6 +2195,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const current = dbRef.current;
       const blocked = accountBlockReason(current);
       if (blocked) return { ok: false, reason: 'blocked', blocked };
+      if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
       if (
         !guardPaidAction('paid_h2h', null, input.intent === 'challenge' ? 'create_h2h' : 'accept_h2h')
           .allowed
@@ -2068,7 +2275,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           message: `Creating this 2v2 match needs ${money(captainDue)} from your wallet today.`,
         };
       }
-      const captainSpend: SpendSplit = { playCredits: preview.playCredits, cash: preview.cash };
+      const captainSpend: SpendSplit = { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash };
       const now = Date.now();
       const matchId = uid('m');
       const roomCode = makeRoomCode();
@@ -2156,6 +2363,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const current = dbRef.current;
       const blocked = accountBlockReason(current);
       if (blocked) return { ok: false, reason: 'blocked', blocked, message: blocked };
+      if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
       // Accepting activates a paid 2v2 match: same IP/VPN + state Paid H2H gate as 1v1 acceptance.
       const geoAccess = guardPaidAction('paid_h2h', null, 'accept_h2h');
       if (!geoAccess.allowed) {
@@ -2583,6 +2791,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const current = dbRef.current;
       const blocked = accountBlockReason(current);
       if (blocked) return { ok: false, reason: 'blocked', blocked };
+      if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
       if (!guardPaidAction('paid_h2h', null, 'accept_h2h').allowed) return { ok: false, reason: 'geo' };
       const challenge = current.challenges.find(
         (item) => item.id === challengeId && item.status === 'open',
@@ -2670,6 +2879,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           return;
         }
         const split: SpendSplit = {
+          unplayedDeposit: walletPreview.unplayedDeposit,
           playCredits: walletPreview.playCredits,
           cash: walletPreview.cash,
         };
@@ -3711,6 +3921,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const current = dbRef.current;
     const blocked = accountBlockReason(current);
     if (blocked) return { ok: false, reason: 'blocked', blocked };
+    if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
     const tournament = current.tournaments.find((item) => item.id === tournamentId);
     if (!tournament) return { ok: false, reason: 'unavailable' };
     const pauseNotice = entryPausedNotice(
@@ -3763,7 +3974,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!preview.ok) {
       return { ok: false, reason: 'insufficient' };
     }
-    const split: SpendSplit = { playCredits: preview.playCredits, cash: preview.cash };
+    const split: SpendSplit = { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash };
     // VIP cashback is computed on the entry fee (free-entry events never earn cashback).
     const cashbackCredit = tournamentEntryCashback(current, tournament.entryFee);
 
@@ -3840,6 +4051,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const current = dbRef.current;
       const blocked = accountBlockReason(current);
       if (blocked) return { ok: false, reason: 'blocked', blocked };
+      if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
       const tournament = current.tournaments.find((item) => item.id === tournamentId);
       if (!tournament) return { ok: false, reason: 'unavailable' };
       if (tournament.bracketMode !== '2v2') {
@@ -3941,7 +4153,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           message: `Your wallet cannot cover the ${money(captainDue)} ${paymentMode === 'split_entry' ? 'captain share' : 'team entry'} hold. Add funds to send the invite.`,
         };
       }
-      const split: SpendSplit = { playCredits: preview.playCredits, cash: preview.cash };
+      const split: SpendSplit = { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash };
       const expiresAt = duoInviteExpiry(tournament.startsAt, now);
       const inviteId = uid('duo');
       const holdTxId = uid('tx');
@@ -4034,6 +4246,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const acceptDuoTournamentInvite = useCallback(
     (inviteId: string, options?: { acceptPayoutTerms?: boolean }): EntryResult => {
       const current = dbRef.current;
+      if (!ensurePrePlayOnboarding()) return { ok: false, reason: 'onboarding' };
       const invite = current.duoInvites.find((item) => item.id === inviteId);
       if (!invite) return { ok: false, reason: 'invalid', message: 'This duo invite no longer exists.' };
       if (invite.status === 'accepted') {
@@ -4334,6 +4547,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         toast(pauseNotice, 'warn');
         return { ok: false, message: pauseNotice };
       }
+      if (!ensurePrePlayOnboarding()) {
+        return {
+          ok: false,
+          message: 'Complete the 2-Step Pre-Play Onboarding and e-sign the current Terms & Skill-Gaming Rules first.',
+        };
+      }
       // Live mode: mandatory real-time gate. Submit Deposit ALWAYS runs a fresh
       // geo-check (consent + native GPS pop-up) right before request_deposit,
       // even when an older session receipt exists. Only approved === true with
@@ -4430,42 +4649,78 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       const now = Date.now();
       const isCard = method === 'card';
-      setDb((prev) => ({
-        ...prev,
-        // Only ACH deposits join the clearing ACH balance. Card holds stay out of
-        // both active buckets until verification clears and they settle to Available Cash.
-        wallet: isCard
-          ? prev.wallet
-          : { ...prev.wallet, pendingAch: round2(prev.wallet.pendingAch + amount) },
-        transactions: [
-          isCard
+      const processedFee = round2(fee);
+      const month = monthKey(now);
+      setDb((prev) => {
+        // Only the deposit amount credits playable_balance and unplayed_deposit_balance.
+        // The processing fee is logged separately and never enters the wallet.
+        const walletAfter = isCard ? prev.wallet : addDepositTotals(prev.wallet, amount, now);
+        const existingOpex = prev.treasury.operatingExpenses?.[month];
+        const opex = normalizeOperatingExpenseEntry(existingOpex);
+        const nextOpex = {
+          ...opex,
+          processorFeeDeductions: round2((opex.processorFeeDeductions ?? 0) + processedFee),
+          updatedAt: now,
+          updatedBy: 'System (Deposit Checkout)',
+        };
+        const treasury =
+          processedFee > 0
             ? {
-                id: uid('tx'),
-                type: 'deposit' as const,
-                title: 'Card deposit',
-                detail: `${PENDING_METHOD.card} · Payment verification review required`,
-                amount: round2(amount),
-                status: 'Card Verification / Hold' as const,
-                createdAt: now,
-                reference,
-                depositMethod: 'card' as const,
-                clearsAt: addBusinessDays(now, 2),
+                ...prev.treasury,
+                operatingExpenses: { ...(prev.treasury.operatingExpenses ?? {}), [month]: nextOpex },
               }
-            : {
-                id: uid('tx'),
-                type: 'deposit' as const,
-                title: 'Wallet deposit',
-                detail: `${PENDING_METHOD.ach}${fee > 0 ? ` · Fee ${money(fee)} paid at checkout` : ''}`,
-                amount: round2(amount),
-                status: 'Pending ACH' as const,
-                createdAt: now,
-                reference,
-                depositMethod: 'gocardless_ach' as const,
-                clearsAt: addBusinessDays(now, 5),
-              },
-          ...prev.transactions,
-        ],
-      }));
+            : prev.treasury;
+        return {
+          ...prev,
+          wallet: walletAfter,
+          treasury,
+          transactions: [
+            isCard
+              ? {
+                  id: uid('tx'),
+                  type: 'deposit' as const,
+                  eventType: 'deposit' as const,
+                  title: 'Card deposit',
+                  detail: `${PENDING_METHOD.card} · Payment verification review required`,
+                  amount: round2(amount),
+                  status: 'Card Verification / Hold' as const,
+                  createdAt: now,
+                  reference,
+                  depositMethod: 'card' as const,
+                  clearsAt: addBusinessDays(now, 2),
+                }
+              : {
+                  id: uid('tx'),
+                  type: 'deposit' as const,
+                  eventType: 'deposit' as const,
+                  title: 'Wallet deposit',
+                  detail: `Wallet Credit: ${money(amount)} · ${PENDING_METHOD.ach}`,
+                  amount: round2(amount),
+                  status: 'Completed' as const,
+                  createdAt: now,
+                  reference,
+                  depositMethod: 'gocardless_ach' as const,
+                  clearsAt: addBusinessDays(now, 5),
+                },
+            ...(processedFee > 0
+              ? [
+                  {
+                    id: uid('tx'),
+                    type: 'fee' as const,
+                    eventType: 'processor_fee' as const,
+                    title: 'Processing Fee',
+                    detail: `Payment Processor Fee (1.5% + $0.25 pass-through) · ${money(processedFee)} paid at checkout · logged in Treasury Operating Deductions · not added to playable wallet`,
+                    amount: -processedFee,
+                    status: 'Completed' as const,
+                    createdAt: now,
+                    reference,
+                  },
+                ]
+              : []),
+            ...prev.transactions,
+          ],
+        };
+      });
       return { ok: true, reference, fee, total: round2(amount + fee), createdAt: now, clearsAt: addBusinessDays(now, isCard ? 2 : 5) };
     },
     [guardPaidAction, toast],
@@ -4496,14 +4751,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!target || pendingKindOf(target) !== kind) return prev;
         return {
           ...prev,
-          wallet: {
-            ...prev.wallet,
-            available: round2(prev.wallet.available + target.amount),
-            pendingAch:
-              kind === 'ach'
-                ? Math.max(0, round2(prev.wallet.pendingAch - target.amount))
-                : prev.wallet.pendingAch,
-          },
+                      wallet: syncWalletLedger({
+              ...prev.wallet,
+              available: round2(prev.wallet.available + target.amount),
+              playableBalance:
+                prev.wallet.playableBalance !== undefined
+                  ? round2(prev.wallet.playableBalance + target.amount)
+                  : prev.wallet.playableBalance,
+              pendingAch:
+                kind === 'ach'
+                  ? Math.max(0, round2(prev.wallet.pendingAch - target.amount))
+                  : prev.wallet.pendingAch,
+            }),
           transactions: prev.transactions.map((item) =>
             item.id === txId ? { ...item, status: 'Completed' as const } : item,
           ),
@@ -4625,8 +4884,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       }
       const { settings } = current;
-      if (!Number.isFinite(amount) || amount < settings.minWithdrawal) {
-        return { ok: false, reason: `Minimum withdrawal is ${money(settings.minWithdrawal)}.` };
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return { ok: false, reason: 'Enter a withdrawal amount greater than $0.00.' };
       }
       if (amount > current.wallet.available) {
         return {
@@ -4657,12 +4916,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       setDb((prev) => ({
         ...prev,
-        wallet: {
+        wallet: syncWalletLedger({
           ...prev.wallet,
           available: round2(prev.wallet.available - amount),
+          playableBalance:
+            prev.wallet.playableBalance !== undefined
+              ? Math.max(0, round2(prev.wallet.playableBalance - amount))
+              : prev.wallet.playableBalance,
           withdrawalsThisMonth: used + 1,
           withdrawalMonthKey: key,
-        },
+        }),
         withdrawals: [
           {
             id,
@@ -4687,6 +4950,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           {
             id: uid('tx'),
             type: 'withdrawal',
+            eventType: 'withdrawal',
             title: `Withdrawal · ${methodLabel}`,
             detail: `${destination} · Net ${money(net)} · Fee ${money(fee)}`,
             amount: -amount,
@@ -4880,6 +5144,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const savePlatformSettings = useCallback(
     (next: PlatformSettings, reason: string) => runOp((d) => opSaveSettings(d, next, reason)),
     [runOp],
+  );
+  const publishPlatformTerms = useCallback(
+    async (input: PublishPlatformTermsInput, reason: string): Promise<StaffActionResult> => {
+      if (isLiveGeoActive()) {
+        try {
+          const next = await savePlatformTermsLive(input.version, input.content, reason);
+          publishLiveTerms({
+            version: next.version,
+            content: next.content,
+            updatedAt: next.updatedAt,
+          });
+          window.dispatchEvent(new Event('vanta:terms-updated'));
+          toast(`Terms & Skill-Gaming Rules v${next.version} published.`, 'success');
+          return { ok: true };
+        } catch (error) {
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : 'Could not publish Terms & Skill-Gaming Rules.',
+          };
+        }
+      }
+      return runOp((d) => opPublishPlatformTerms(d, input, reason));
+    },
+    [runOp, toast],
   );
   const setCircuitBreaker = useCallback(
     (key: import('../lib/emergency').CircuitBreakerKey, on: boolean, message: string, reason: string) =>
@@ -5559,6 +5847,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const current = dbRef.current;
     const blocked = accountBlockReason(current);
     if (blocked) return { ok: false, error: blocked };
+    if (!ensurePrePlayOnboarding()) {
+      return { ok: false, error: 'Complete the 2-Step Pre-Play Onboarding before accepting a challenge.' };
+    }
     const message = current.chat.publicMessages.find((item) => item.id === messageId);
     const lfg = message?.lfg;
     if (!message || !lfg) return { ok: false, error: 'This challenge is no longer available.' };
@@ -5597,7 +5888,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return { ok: false, error: 'Not enough Play Credits or Available Cash to cover this challenge entry.' };
     }
     const split: SpendSplit | null =
-      entryFee > 0 ? { playCredits: preview.playCredits, cash: preview.cash } : null;
+      entryFee > 0
+        ? { unplayedDeposit: preview.unplayedDeposit, playCredits: preview.playCredits, cash: preview.cash }
+        : null;
     const platformInfo = platformForLfgInput(game, lfg.input);
     const matchId = uid('m');
     const roomCode = makeRoomCode();
@@ -5659,6 +5952,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const current = dbRef.current;
       const blocked = accountBlockReason(current);
       if (blocked) return { ok: false, error: blocked };
+      if (!ensurePrePlayOnboarding()) {
+        return { ok: false, error: 'Complete the 2-Step Pre-Play Onboarding before joining a squad.' };
+      }
       const message = current.chat.publicMessages.find((item) => item.id === messageId);
       const lfg = message?.lfg;
       if (!message || !lfg) return { ok: false, error: 'This squad post is no longer available.' };
@@ -6075,6 +6371,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLinkedAccount,
       openDeposit,
       closeDeposit,
+      ensurePrePlayOnboarding,
+      closePrePlayOnboarding,
+      completePrePlayOnboarding,
+      publishPlatformTerms,
       openWithdraw,
       closeWithdraw,
       openProfile,
@@ -6207,6 +6507,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLinkedAccount,
       openDeposit,
       closeDeposit,
+      ensurePrePlayOnboarding,
+      closePrePlayOnboarding,
+      completePrePlayOnboarding,
+      publishPlatformTerms,
       openWithdraw,
       closeWithdraw,
       openProfile,

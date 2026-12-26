@@ -35,7 +35,7 @@
 
 .pc-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
   align-items: center;
   margin-bottom: 20px;
@@ -59,57 +59,6 @@
   color: var(--muted);
   font-size: 14px;
   line-height: 1.6;
-}
-
-.pc-hero-legend {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.pc-legend-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 14px 15px;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(31, 31, 33, 0.75), rgba(19, 19, 21, 0.86));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-
-.pc-legend-card.public {
-  border-color: rgba(255, 70, 85, 0.22);
-}
-
-.pc-legend-card.private {
-  border-color: rgba(160, 160, 170, 0.26);
-}
-
-.pc-legend-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  color: var(--cyan);
-}
-
-.pc-legend-card.private .pc-legend-tag {
-  color: var(--violet);
-}
-
-.pc-legend-card strong {
-  font-family: var(--font-display);
-  font-size: 14.5px;
-}
-
-.pc-legend-card > span:last-child {
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--muted);
 }
 
 /* --------------------------------------------------------------------------
@@ -3055,9 +3004,9 @@
   }
 }
 
-/* Tablet stacked hero (861–1040px): trim the hero and legend cards so the room
-   keeps enough height for the feed. Placed after the stacked-hero rule so it
-   can tighten the gap. */
+/* Tablet stacked hero (861–1040px): trim the hero so the room keeps enough
+   height for the feed. Placed after the stacked-hero rule so it can tighten
+   the gap. */
 @media (min-width: 861px) and (max-width: 1040px) {
   .chat-page {
     padding-top: 16px;
@@ -3079,15 +3028,6 @@
   .pc-hero-sub {
     font-size: 13px;
     line-height: 1.5;
-  }
-
-  .pc-legend-card {
-    padding: 9px 12px;
-    gap: 4px;
-  }
-
-  .pc-legend-card > span:last-child {
-    display: none;
   }
 }
 
@@ -3129,10 +3069,6 @@
   .pc-room {
     height: 78dvh;
     min-height: 540px;
-  }
-
-  .pc-hero-legend {
-    grid-template-columns: 1fr;
   }
 
   .lfg-fields {

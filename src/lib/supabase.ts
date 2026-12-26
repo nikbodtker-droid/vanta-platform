@@ -3,7 +3,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 const url = String(import.meta.env.VITE_SUPABASE_URL ?? '')
   .trim()
   .replace(/\/+$/, '');
-const publishableKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim();
+const publishableKey = String(
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || '',
+).trim();
 
 /** Public project URL, display host and publishable key from the Vite env file (.env / .env.local). */
 export const supabaseConfig = {

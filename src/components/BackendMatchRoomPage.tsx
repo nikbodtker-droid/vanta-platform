@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useBackend } from '../context/BackendContext';
+import { useApp } from '../context/AppContext';
 import {
   cancelH2hMatch,
   confirmMatchScore,
@@ -164,6 +165,7 @@ export function BackendMatchRoomPage() {
   const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { ready, signedIn, user, wallet, openAuth, refresh } = useBackend();
+  const { ensurePrePlayOnboarding } = useApp();
   const aiWorker = useAiWorkerStatus();
   const aiWaking = isAiWorkerWaking(aiWorker);
 
@@ -378,6 +380,7 @@ export function BackendMatchRoomPage() {
       setActionError('Enter a teammate username for this 2v2 match.');
       return;
     }
+    if (!ensurePrePlayOnboarding()) return;
     await runAction(
       'join',
       () => joinH2hMatch(id, null, match.format === '2v2' ? joinTeammate.trim() : null),

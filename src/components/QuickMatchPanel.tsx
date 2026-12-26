@@ -345,7 +345,7 @@ export function QuickMatchPanel({
       return;
     }
     // Wallet check spans all spendable buckets: Play Credits first, then Available Cash.
-    if (db.wallet.playCredits + db.wallet.available < config.entryFee) {
+    if ((db.wallet.unplayedDeposit ?? 0) + db.wallet.playCredits + db.wallet.available < config.entryFee) {
       toast('Heads up: your Play Credits + Available Cash are below this entry. You can still scout an opponent first.', 'info');
     }
     excludeRef.current = [];
@@ -389,6 +389,8 @@ export function QuickMatchPanel({
       toast(result.message ?? 'New paid H2H entries are paused for maintenance. Free and Play-Credit lobbies remain open.', 'warn');
     } else if (result.reason === 'geo') {
       // Geolocation gate blocked the entry; the notice modal explains why.
+    } else if (result.reason === 'onboarding') {
+      // Pre-Play Onboarding Gate modal is now open.
     } else if (result.reason === 'blocked') {
       toast(result.blocked ?? 'Your account cannot enter matches right now.', 'warn');
     } else if (result.reason === 'insufficient') {
@@ -455,6 +457,7 @@ export function QuickMatchPanel({
       return;
     }
     if (result.reason === 'geo') return;
+    if (result.reason === 'onboarding') return;
     if (result.reason === 'blocked') {
       toast(result.blocked ?? 'Your account cannot post challenges right now.', 'warn');
       return;

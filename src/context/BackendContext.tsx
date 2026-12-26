@@ -18,6 +18,7 @@ import {
   fetchMyProfile,
   fetchMyWallet,
   fetchOpenMatches,
+  fetchPublicTerms,
   getSession,
   isBackendReady,
   ledgerToTransactions,
@@ -37,7 +38,9 @@ import {
   type BackendProfile,
   type BackendWallet,
   type LiveCreatorPortal,
+  type PublicTerms,
 } from '../lib/backend';
+import { publishLivePrePlayProfile, publishLiveTerms } from '../lib/prePlayOnboarding';
 import type { EmergencyControls, Transaction, WalletState } from '../types';
 
 export type AuthMode = 'signin' | 'signup';
@@ -67,6 +70,9 @@ export interface BackendContextValue {
   /** Live Owner emergency circuit breakers (null until loaded or when Supabase is not configured). */
   emergencyControls: EmergencyControls | null;
   refreshEmergency: () => Promise<void>;
+  /** Public active Terms & Skill-Gaming Rules version/content (empty until Owner publishes). */
+  terms: PublicTerms | null;
+  refreshTerms: () => Promise<void>;
   signedIn: boolean;
   authOpen: boolean;
   authMode: AuthMode;
@@ -108,6 +114,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
   const [ledger, setLedger] = useState<BackendLedgerRow[]>([]);
   const [creatorPortal, setCreatorPortal] = useState<LiveCreatorPortal | null>(null);
   const [emergencyControls, setEmergencyControls] = useState<EmergencyControls | null>(null);
+  const [terms, setTerms] = useState<PublicTerms | null>(null);
   const [openMatches, setOpenMatches] = useState<AppMatch[]>([]);
   const [myMatches, setMyMatches] = useState<AppMatch[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(ready);
@@ -188,10 +195,47 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     }
   }, [ready]);
 
+  const refreshTerms = useCallback(async () => {
+    if (!ready) return;
+    try {
+      const next = await fetchPublicTerms();
+      setTerms(next);
+      publishLiveTerms({ version: next.version, content: next.content, updatedAt: next.updatedAt });
+    } catch {
+      // Keep the last loaded terms on a transient network error.
+    }
+  }, [ready]);
+
   const refresh = useCallback(async () => {
     const uid = userIdRef.current;
-    await Promise.all([uid ? loadAccount(uid, true) : Promise.resolve(), refreshMatches(), refreshEmergency()]);
-  }, [loadAccount, refreshMatches, refreshEmergency]);
+    await Promise.all([
+      uid ? loadAccount(uid, true) : Promise.resolve(),
+      refreshMatches(),
+      refreshEmergency(),
+      refreshTerms(),
+    ]);
+  }, [loadAccount, refreshMatches, refreshEmergency, refreshTerms]);
+
+  useEffect(() => {
+    publishLivePrePlayProfile(profile);
+  }, [profile]);
+
+  useEffect(() => {
+    if (!ready) return undefined;
+    void refreshTerms();
+    const onTermsUpdated = () => void refreshTerms();
+    const onOnboardingUpdated = () => {
+      const uid = userIdRef.current;
+      if (uid) void loadAccount(uid, true);
+      void refreshTerms();
+    };
+    window.addEventListener('vanta:terms-updated', onTermsUpdated);
+    window.addEventListener('vanta:onboarding-updated', onOnboardingUpdated);
+    return () => {
+      window.removeEventListener('vanta:terms-updated', onTermsUpdated);
+      window.removeEventListener('vanta:onboarding-updated', onOnboardingUpdated);
+    };
+  }, [ready, refreshTerms, loadAccount]);
 
   // Twitch OAuth return: when the session carries a linked Twitch identity but
   // the profile has no verified twitch_user_id yet, sync it through Twitch Helix.
@@ -386,6 +430,8 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       refreshCreatorPortal,
       emergencyControls,
       refreshEmergency,
+      terms,
+      refreshTerms,
       signedIn: Boolean(session?.user),
       authOpen,
       authMode,
@@ -419,6 +465,8 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       refreshCreatorPortal,
       emergencyControls,
       refreshEmergency,
+      terms,
+      refreshTerms,
       authOpen,
       authMode,
       openAuth,

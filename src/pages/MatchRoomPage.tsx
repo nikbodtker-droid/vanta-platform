@@ -228,7 +228,6 @@ export function MatchRoomPage() {
     simulateOpponentMutualCancel,
     approveMutualCancel,
     declineMutualCancel,
-    openProfile,
     gameOf,
     formatOf,
   } = useApp();
@@ -633,7 +632,7 @@ export function MatchRoomPage() {
                         <CopyButton value={myGamertag} label="Copy tag" />
                       </>
                     ) : (
-                      <button type="button" className="btn btn-ghost vs-link-btn" onClick={openProfile}>
+                      <button type="button" className="btn btn-ghost vs-link-btn" onClick={() => navigate('/profile')}>
                         <Link2 size={14} />
                         Link {accountRequirement.label}
                       </button>
@@ -1641,8 +1640,8 @@ export function MatchRoomPage() {
                     <p>
                       {match.result === 'win'
                         ? isTeam && team
-                          ? `You outplayed ${opponentName}. Your Captain share is already in Available Cash and ${team.teammateUsername}'s ${team.teammateSharePct}% share is in their wallet — withdrawable via PayPal or Venmo.`
-                          : `You outplayed ${opponentName}. The net prize is already in your Available Cash — withdrawable via PayPal or Venmo.`
+                          ? `You outplayed ${opponentName}. Your Captain share is already in Available Cash and ${team.teammateUsername}'s ${team.teammateSharePct}% share is in their wallet — withdrawable to your linked payout bank account.`
+                          : `You outplayed ${opponentName}. The net prize is already in your Available Cash — withdrawable to your linked payout bank account.`
                         : `${opponentName} took this one. Your Skill Rating has been updated — queue up and climb back.`}
                     </p>
                   </div>

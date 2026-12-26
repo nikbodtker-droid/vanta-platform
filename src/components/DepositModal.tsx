@@ -18,7 +18,7 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useBackend } from '../context/BackendContext';
 import { breakerNotice, emergencyControlsOf } from '../lib/emergency';
-import { achDepositFee, pctLabel } from '../lib/fees';
+import { PAYMENT_PROCESSOR_LABEL, paymentProcessorFee, paymentProcessorTotal } from '../lib/fees';
 import {
   backendErrorMessage,
   createCardCheckout,
@@ -30,7 +30,7 @@ import type { DepositMethod } from '../types';
 import { PENDING_METHOD } from '../lib/walletPending';
 import { Modal, ModalClose, StepIndicator } from './ui';
 
-const QUICK_AMOUNTS = [10, 25, 50, 100];
+const QUICK_AMOUNTS = [10, 25, 50, 75, 100];
 const STEPS_ACH = ['Amount', 'Authorize ACH', 'Receipt'];
 const STEPS_CARD = ['Amount', 'Verify Card', 'Receipt'];
 
@@ -51,19 +51,19 @@ function randomReference(method: DepositMethod): string {
   return method === 'card' ? `CARD-VRF-${mid}` : `GC-ACH-${mid}`;
 }
 
-function buildReceiptHtml(receipt: Receipt, feeNote: string): string {
+function buildReceiptHtml(receipt: Receipt): string {
   const isCard = receipt.method === 'card';
   const methodLine = isCard ? PENDING_METHOD.card : PENDING_METHOD.ach;
   const title = isCard ? 'VANTA Card Deposit Receipt' : 'VANTA ACH Deposit Receipt';
   const rail = isCard ? 'Card Deposit' : 'ACH Deposit';
   const heading = isCard ? 'Card deposit under review' : 'Deposit initiated';
-  const totalLabel = isCard ? 'Total Card Charge' : 'Total Bank Debit';
+  const totalLabel = isCard ? 'Total Card Charge' : 'Total Debited from Bank';
   const feeRow = isCard
     ? '<tr><td>Card Processing Fee</td><td>$0.00</td></tr>'
-    : `<tr><td>${feeNote}</td><td>${money(receipt.fee)}</td></tr>`;
+    : `<tr><td>${PAYMENT_PROCESSOR_LABEL}</td><td>${money(receipt.fee)}</td></tr>`;
   const note = isCard
     ? `Funds are not yet available to play or withdraw until card verification completes and the hold settles into Available Cash. This is a sandbox receipt. No real card charge occurred.`
-    : `Funds are not yet available to play or withdraw until the ACH debit clears and settles into Available Cash. The ACH processing fee is paid at checkout and is not added to your wallet balance. This is a sandbox receipt. No real bank debit occurred.`;
+    : `100% of your deposit goes directly into your playable wallet. The processing fee is paid at checkout and is not added to your wallet balance. This is a sandbox receipt. No real bank debit occurred.`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -90,7 +90,7 @@ function buildReceiptHtml(receipt: Receipt, feeNote: string): string {
     <h1>${heading}</h1>
     <div class="muted">Receipt ${receipt.reference} · ${new Date(receipt.createdAt).toLocaleString('en-US')}</div>
     <table>
-      <tr><td>Wallet Deposit Credit</td><td>${money(receipt.amount)}</td></tr>
+      <tr><td>Wallet Credit</td><td>${money(receipt.amount)}</td></tr>
       ${feeRow}
       <tr class="total"><td>${totalLabel}</td><td>${money(receipt.total)}</td></tr>
     </table>
@@ -208,10 +208,8 @@ export function DepositModal() {
       ? liveQuote
       : null;
   const limitsKnown = !liveMode || Boolean(liveCurrentQuote);
-  const MIN_DEPOSIT = liveMode ? (liveCurrentQuote?.minDeposit ?? 0) : db.settings.minDeposit;
+  const MIN_DEPOSIT = liveMode ? (liveCurrentQuote?.minDeposit ?? 0) : Math.max(10, db.settings.minDeposit);
   const MAX_DEPOSIT = liveMode ? (liveCurrentQuote?.maxDeposit ?? 0) : db.settings.maxDeposit;
-  const achFeePct = liveMode ? (liveCurrentQuote?.achFeePct ?? 0) : db.settings.achFeePct;
-  const achFeeCap = liveMode ? (liveCurrentQuote?.achFeeCap ?? 0) : db.settings.achFeeCap;
   const quickList = limitsKnown
     ? QUICK_AMOUNTS.filter((value) => value >= MIN_DEPOSIT && value <= MAX_DEPOSIT)
     : [];
@@ -219,19 +217,20 @@ export function DepositModal() {
   const belowMin = limitsKnown && hasValue && amount < MIN_DEPOSIT;
   const aboveMax = limitsKnown && hasValue && amount > MAX_DEPOSIT;
   const amountValid = limitsKnown && hasValue && amount >= MIN_DEPOSIT && amount <= MAX_DEPOSIT;
-  // Card deposits carry no processing fee in sandbox; ACH uses the server/current fee.
-  const fee = liveMode ? (liveCurrentQuote?.fee ?? 0) : isAch ? achDepositFee(amount, db.settings) : 0;
-  const total = liveMode ? (liveCurrentQuote?.total ?? 0) : round2(amount + fee);
+  // Standard payment processor pass-through: Total Bank Debit = round((amount + 0.25) / 0.985, 2).
+  // Card deposits carry no processing fee in sandbox.
+  const fee = liveMode ? (liveCurrentQuote?.fee ?? 0) : isAch ? paymentProcessorFee(amount) : 0;
+  const total = liveMode
+    ? (liveCurrentQuote?.total ?? 0)
+    : isAch
+      ? paymentProcessorTotal(amount)
+      : round2(amount + fee);
   const liveTermsReady = !liveMode || Boolean(liveCurrentQuote && !quoteLoading && !quoteError);
   const steps = isAch ? STEPS_ACH : STEPS_CARD;
   // Freeze the quote shown on the authorization step. A background refresh must not change the
   // displayed total without sending the user back; authorize compares the fresh quote to this snapshot.
-  const displayAchFeePct = step === 1 && authQuote ? authQuote.achFeePct : achFeePct;
-  const displayAchFeeCap = step === 1 && authQuote ? authQuote.achFeeCap : achFeeCap;
   const displayFee = step === 1 && authQuote ? authQuote.fee : fee;
   const displayTotal = step === 1 && authQuote ? authQuote.total : total;
-  const receiptAchFeePct = authQuote?.achFeePct ?? achFeePct;
-  const receiptAchFeeCap = authQuote?.achFeeCap ?? achFeeCap;
 
   const changeAmount = (next: string) => {
     setAmountStr(next);
@@ -261,8 +260,10 @@ export function DepositModal() {
     setStep(0);
   };
 
-  const authorize = async () => {
-    if (!authorized || processing) return;
+  const authorize = async (sandboxInstant = false) => {
+    if (processing) return;
+    if (sandboxInstant && (liveMode || !isAch)) return;
+    if (!sandboxInstant && !authorized) return;
     if (!liveMode && !amountValid) return;
     setProcessing(true);
     setSubmitError('');
@@ -354,7 +355,7 @@ export function DepositModal() {
       } else {
         toast(
           isAch
-            ? `Deposit initiated. ${money(nextReceipt.amount)} is pending GoCardless ACH clearing in Pending.`
+            ? `Deposit initiated. ${money(nextReceipt.amount)} is pending Payment Processor ACH clearing in Pending.`
             : `Card deposit received. ${money(nextReceipt.amount)} is on hold for verification review in Pending.`,
           'success',
         );
@@ -403,8 +404,7 @@ export function DepositModal() {
   const downloadReceipt = () => {
     if (!receipt) return;
     const isCardReceipt = receipt.method === 'card';
-    const feeNote = `ACH Processing Fee (${pctLabel(receiptAchFeePct)}, ${money(receiptAchFeeCap)} max)`;
-    const blob = new Blob([buildReceiptHtml(receipt, feeNote)], { type: 'text/html;charset=utf-8' });
+    const blob = new Blob([buildReceiptHtml(receipt)], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -424,15 +424,12 @@ export function DepositModal() {
   const feeRows = (
     <dl className="fee-rows">
       <div>
-        <dt>Wallet Deposit Credit:</dt>
+        <dt>Wallet Credit:</dt>
         <dd>{money(amount)}</dd>
       </div>
       {isAch ? (
         <div>
-          <dt>
-            ACH Processing Fee ({pctLabel(displayAchFeePct)},{' '}
-            {money(displayAchFeeCap)} max):
-          </dt>
+          <dt>Payment Processor Fee (1.5% + $0.25 pass-through):</dt>
           <dd>{money(displayFee)}</dd>
         </div>
       ) : (
@@ -442,7 +439,7 @@ export function DepositModal() {
         </div>
       )}
       <div className="fee-total">
-        <dt>{isAch ? 'Total Bank Debit:' : 'Total Card Charge:'}</dt>
+        <dt>{isAch ? 'Total Debited from Bank:' : 'Total Card Charge:'}</dt>
         <dd>{money(displayTotal)}</dd>
       </div>
     </dl>
@@ -508,7 +505,7 @@ export function DepositModal() {
                     </span>
                     <span className="deposit-method-copy">
                       <strong>Bank transfer (ACH)</strong>
-                      <em>GoCardless · clears in up to 5 business days</em>
+                      <em>Payment Processor · clears in up to 5 business days</em>
                     </span>
                     <span className="deposit-method-radio" aria-hidden="true">
                       {isAch && <Check size={13} strokeWidth={3} />}
@@ -602,7 +599,7 @@ export function DepositModal() {
                   <div>
                     {isAch ? (
                       <>
-                        <strong>ACH Direct Debit via GoCardless</strong>
+                        <strong>ACH Direct Debit via Payment Processor</strong>
                         <span>Connect your U.S. bank account in the secure checkout step.</span>
                       </>
                     ) : liveMode ? (
@@ -637,16 +634,14 @@ export function DepositModal() {
                       <p className="fee-note">
                         {isAch ? (
                           <>
-                            Fee = min(amount × {pctLabel(achFeePct)}, {money(achFeeCap)}{' '}
-                            max). The ACH processing fee is paid at checkout and is not added to your
-                            wallet balance.                         ACH deposits stay in Transaction History → Pending ({PENDING_METHOD.ach})
-                            until they settle into Available Cash.
+                            A standard 1.5% + $0.25 Payment Processor fee is added at checkout so 100%
+                            of your deposit goes directly into your playable wallet.
                           </>
                         ) : liveMode ? (
                           <>
                             No card processing fee. Card deposits stay out of your active balances and
-                            appear in Transaction History → Pending as {PENDING_METHOD.card} until
-                            Polar confirms payment by signed webhook, then settle automatically into
+                            appear in Transaction History → Pending as {PENDING_METHOD.card} until the
+                            Payment Processor confirms payment by signed webhook, then settle automatically into
                             Available Cash.
                           </>
                         ) : (
@@ -709,7 +704,7 @@ export function DepositModal() {
                         {isAch ? <Building2 size={19} /> : <CreditCard size={19} />}
                       </span>
                       <div>
-                        <strong>{isAch ? 'GoCardless' : liveMode ? 'Polar Checkout' : 'Card Payment'}</strong>
+                        <strong>{isAch ? 'Payment Processor' : liveMode ? 'Polar Checkout' : 'Card Payment'}</strong>
                         <span>
                           {isAch
                             ? 'Secure bank debit checkout'
@@ -768,7 +763,7 @@ export function DepositModal() {
                   </span>
                   <span>
                     {isAch
-                      ? 'I authorize an ACH bank debit for the exact Total Bank Debit above and understand ACH deposits take up to 5 business days to clear before unlocking for play.'
+                      ? 'I authorize an ACH bank debit for the exact Total Debited from Bank above and understand ACH deposits take up to 5 business days to clear before unlocking for play.'
                       : liveMode
                         ? 'I authorize a card charge for the exact Total Card Charge above on Polar\'s secure checkout and understand the hold settles into Available Cash automatically after payment confirmation.'
                         : 'I authorize a card charge for the exact Total Card Charge above and understand card deposits may be held for payment/verification review before unlocking for play or withdrawal.'}
@@ -788,14 +783,13 @@ export function DepositModal() {
                   <p className="fee-note">
                     {isAch ? (
                       <>
-                        Current rate: {pctLabel(displayAchFeePct)} of deposit, capped at{' '}
-                        {money(displayAchFeeCap)}. ACH deposits appear in Transaction History
-                        → Pending as {PENDING_METHOD.ach} until they settle into Available Cash.
+                        A standard 1.5% + $0.25 Payment Processor fee is added at checkout so 100%
+                        of your deposit goes directly into your playable wallet.
                       </>
                     ) : liveMode ? (
                       <>
                         Card deposits appear in Transaction History → Pending as{' '}
-                        {PENDING_METHOD.card} until Polar confirms payment by signed webhook, then
+                        {PENDING_METHOD.card} until the Payment Processor confirms payment by signed webhook, then
                         settle automatically into Available Cash.
                       </>
                     ) : (
@@ -821,6 +815,18 @@ export function DepositModal() {
                 <ArrowLeft size={16} />
                 Back
               </button>
+              {!liveMode && isAch && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!amountValid || processing}
+                  onClick={() => {
+                    void authorize(true);
+                  }}
+                >
+                  Simulate Instant Bank Deposit (Sandbox)
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-cash"
@@ -833,7 +839,7 @@ export function DepositModal() {
                   <>
                     <Loader2 size={17} className="spin" />
                     {isAch
-                      ? 'Confirming with GoCardless…'
+                      ? 'Confirming with Payment Processor…'
                       : redirecting
                         ? 'Redirecting to secure card checkout…'
                         : liveMode
@@ -844,7 +850,7 @@ export function DepositModal() {
                   <>
                     <ShieldCheck size={17} />
                     {isAch
-                      ? `Authorize ${money(displayTotal)} via GoCardless`
+                      ? `Authorize ${money(displayTotal)} via Payment Processor`
                       : liveMode
                         ? `Continue to secure card checkout · ${money(displayTotal)}`
                         : `Authorize ${money(displayTotal)} card deposit`}
@@ -866,7 +872,7 @@ export function DepositModal() {
                 <p>
                   {receipt.method === 'card'
                     ? `${money(receipt.amount)} is on hold for card verification review. It appears in Transaction History → Pending as ${PENDING_METHOD.card} and unlocks for play and withdrawal once payment verification clears.`
-                    : `${money(receipt.amount)} is pending GoCardless ACH clearing in Transaction History → Pending. It unlocks for play and withdrawal once the bank debit settles (up to 5 business days).`}
+                    : `${money(receipt.amount)} is pending Payment Processor ACH clearing in Transaction History → Pending. It unlocks for play and withdrawal once the bank debit settles (up to 5 business days).`}
                 </p>
               </div>
             </div>
@@ -889,13 +895,13 @@ export function DepositModal() {
                   <span>
                     {receipt.method === 'card'
                       ? 'Card · Verification review'
-                      : 'ACH via GoCardless · Sandbox'}
+                      : 'ACH via Payment Processor · Sandbox'}
                   </span>
                 </div>
               </div>
               <dl className="fee-rows receipt-rows">
                 <div>
-                  <dt>Wallet Deposit Credit:</dt>
+                  <dt>Wallet Credit:</dt>
                   <dd>{money(receipt.amount)}</dd>
                 </div>
                 {receipt.method === 'card' ? (
@@ -905,15 +911,12 @@ export function DepositModal() {
                   </div>
                 ) : (
                   <div>
-                    <dt>
-                      ACH Processing Fee ({pctLabel(receiptAchFeePct)},{' '}
-                      {money(receiptAchFeeCap)} max):
-                    </dt>
+                    <dt>Payment Processor Fee (1.5% + $0.25 pass-through):</dt>
                     <dd>{money(receipt.fee)}</dd>
                   </div>
                 )}
                 <div className="fee-total">
-                  <dt>{receipt.method === 'card' ? 'Total Card Charge:' : 'Total Bank Debit:'}</dt>
+                  <dt>{receipt.method === 'card' ? 'Total Card Charge:' : 'Total Debited from Bank:'}</dt>
                   <dd>{money(receipt.total)}</dd>
                 </div>
               </dl>

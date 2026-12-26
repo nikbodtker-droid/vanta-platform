@@ -43,6 +43,7 @@ import { AuditModule } from '../admin/AuditModule';
 import { SupportLiveChatModule } from '../admin/SupportLiveChatModule';
 import { canUseSupportHub, countOpenSupportQueue } from '../lib/supportHub';
 import { TreasuryPanel } from '../admin/TreasuryPanel';
+import { TermsRulesPanel } from '../admin/TermsRulesPanel';
 import { StreamSandboxPanel } from '../admin/StreamSandboxPanel';
 import { GameMapperModule } from '../admin/GameMapperModule';
 import { GeoDemoPanel } from '../admin/GeoDemoPanel';
@@ -67,6 +68,7 @@ type AdminTab =
   | 'support'
   | 'team'
   | 'compliance'
+  | 'terms'
   | 'settings'
   | 'audit';
 
@@ -127,6 +129,12 @@ const TABS: Array<{
     label: 'Compliance',
     icon: ShieldCheck,
     visible: (role) => can(role, 'kyc.review') || can(role, 'compliance.view'),
+  },
+  {
+    id: 'terms',
+    label: 'Terms & Rules',
+    icon: ScrollText,
+    visible: (role) => role === 'owner',
   },
   { id: 'settings', label: 'Platform Settings', icon: SlidersHorizontal, visible: (role) => can(role, 'settings.edit') },
   { id: 'audit', label: 'Audit Log', icon: ScrollText, visible: (role) => can(role, 'audit.view') },
@@ -362,6 +370,7 @@ export function AdminPage() {
           {activeTab === 'support' && <SupportLiveChatModule />}
           {activeTab === 'team' && <TeamModule role={effectiveRole} />}
           {activeTab === 'compliance' && <ComplianceModule />}
+          {activeTab === 'terms' && <TermsRulesPanel role={effectiveRole} />}
           {activeTab === 'settings' && <SettingsModule role={effectiveRole} />}
           {activeTab === 'audit' && <AuditModule />}
         </div>

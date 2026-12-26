@@ -475,8 +475,8 @@ function PrizeTab({ tournament }: { tournament: Tournament }) {
             ))}
           </div>
           <p className="fee-note">
-            Cash prizes auto-release to Available Cash when the bracket final is confirmed. Withdraw through PayPal
-            or Venmo from your wallet.
+            Cash prizes auto-release to Available Cash when the bracket final is confirmed. Withdraw from your wallet
+            to your linked payout bank account.
           </p>
         </div>
 
@@ -2020,6 +2020,10 @@ export function TournamentDetailPage() {
     }
     if (result.reason === 'maintenance') {
       toast(result.message ?? 'New paid Tournament entries are paused for maintenance.', 'warn');
+      setConfirmOpen(false);
+      return;
+    }
+    if (result.reason === 'onboarding') {
       setConfirmOpen(false);
       return;
     }

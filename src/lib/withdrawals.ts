@@ -102,13 +102,14 @@ export function computeWithdrawalEligibilityQuote(
   const allowance = Number.isFinite(allowanceRaw) ? allowanceRaw : null;
   const nextFee = effectiveWithdrawalFee(usedThisMonth, isVip, db.settings, db.monetization);
   const net = round2(Math.max(0, available - nextFee));
-  const minWithdrawal = Math.max(0, db.settings.minWithdrawal);
-  const eligible = available >= minWithdrawal && net > 0;
+  // No minimum withdrawal floor: any positive amount up to Available Cash is eligible.
+  const minWithdrawal = 0;
+  const eligible = available > 0 && net > 0;
   const blockReason = eligible
     ? null
-    : available < minWithdrawal
-      ? `Below the minimum withdrawal of ${money(minWithdrawal)}.`
-      : 'Insufficient Available Cash.';
+    : available <= 0
+      ? 'No withdrawable Available Cash.'
+      : 'Available Cash does not cover the withdrawal fee.';
   const freeRemaining = allowance === null ? null : Math.max(0, allowance - usedThisMonth);
   const year = new Date(now).getFullYear();
   return {
@@ -249,7 +250,7 @@ export function computeWithdrawalLedgerCheck(
     db.monetization,
   );
   const eligibleBefore =
-    availableBefore >= Math.max(0, db.settings.minWithdrawal) &&
+    availableBefore > 0 &&
     round2(availableBefore - expectedFee) > 0;
   const maxEligible = eligibleBefore ? round2(availableBefore) : 0;
   const maxNet = eligibleBefore ? round2(availableBefore - expectedFee) : 0;

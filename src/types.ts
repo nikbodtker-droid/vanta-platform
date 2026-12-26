@@ -79,8 +79,34 @@ export interface PlayerBlacklist {
   at: number;
 }
 
+export interface TermsSignatureRecord {
+  version: string;
+  signature: string;
+  signedAt: number;
+  ip: string;
+  legalName: string;
+}
+
 export interface UserProfile extends Player {
   legalName: string;
+  /** Competitor display name collected in Step 1 of the Pre-Play Onboarding Gate. */
+  displayName?: string | null;
+  /** 2-Step Pre-Play Onboarding Gate & e-signature audit fields. */
+  onboarding_completed?: boolean;
+  accepted_terms_version?: string | null;
+  accepted_terms_at?: number | null;
+  terms_esign_signature?: string | null;
+  terms_esign_ip?: string | null;
+  terms_signature_history?: TermsSignatureRecord[];
+  date_of_birth?: string | null;
+  phone?: string | null;
+  legal_first_name?: string | null;
+  legal_last_name?: string | null;
+  verified_legal_name?: string | null;
+  residential_address?: string | null;
+  residential_city?: string | null;
+  residential_state?: string | null;
+  residential_zip?: string | null;
   email: string;
   stateCode: string | null;
   linkedAccounts: LinkedAccounts;
@@ -116,14 +142,45 @@ export interface LaunchChecklistState {
 }
 
 /**
- * Two active balance buckets. Play Credits are non-withdrawable cashback/bonus credits
- * that are always spent first; Available Cash is withdrawable and spent second.
- * pendingAch tracks ACH deposits still clearing (shown in Transaction History → Pending).
+ * Wallet buckets:
+ * - unplayedDeposit: deposited funds with 1x playthrough, drained first on entries.
+ * - playCredits: referral play credits (non-withdrawable), drained second.
+ * - available: withdrawable balance, drained last.
+ * - playableBalance: total playable balance (unplayedDeposit + playCredits + available).
+ * - pendingAch tracks legacy ACH deposits still clearing.
  */
+export type W9WalletStatus = 'not_required' | 'pending' | 'verified';
+
 export interface WalletState {
   playCredits: number;
   available: number;
   pendingAch: number;
+  /** Deposited balance with 1x playthrough, drained before other buckets. */
+  unplayedDeposit?: number;
+  /** Total playable balance (unplayed deposit + referral play credits + withdrawable). */
+  playableBalance?: number;
+  /** Explicit aliases for the ledger buckets. */
+  withdrawableBalance?: number;
+  referralPlayCredits?: number;
+  unplayedDepositBalance?: number;
+  /** All-time deposits and current-calendar-year deposit total. */
+  totalDeposits?: number;
+  totalDepositsCurrentYear?: number;
+  /** Current-calendar-year entry fees paid, gross winnings, and net winnings. */
+  totalEntryFeesPaid?: number;
+  totalGrossWinnings?: number;
+  annualNetWinnings?: number;
+  /** Calendar year used for the current-year totals above. */
+  ledgerYear?: number;
+  /** Tax identity summary mirrored from the Form W-9 on file. */
+  w9Status?: W9WalletStatus;
+  w9SignedAt?: number | null;
+  w9SignedIp?: string | null;
+  w9LegalName?: string | null;
+  w9BusinessName?: string | null;
+  w9TaxClassification?: string | null;
+  w9Address?: string | null;
+  w9TinLast4?: string | null;
   withdrawalsThisMonth: number;
   withdrawalMonthKey: string;
 }
@@ -132,6 +189,7 @@ export type PayoutBucket = 'play_credits' | 'available_cash';
 
 /** Exact split of a paid entry across the wallet's spend buckets. */
 export interface SpendSplit {
+  unplayedDeposit?: number;
   playCredits: number;
   cash: number;
 }
@@ -148,7 +206,20 @@ export type TxType =
   | 'vip'
   | 'adjustment'
   | 'false_report_penalty'
-  | 'ban_forfeiture';
+  | 'ban_forfeiture'
+  | 'processor_fee'
+  | 'match_entry'
+  | 'match_win'
+  | 'platform_fee';
+
+/** Canonical transaction_history event names required by the wallet ledger. */
+export type LedgerEventType =
+  | 'deposit'
+  | 'processor_fee'
+  | 'match_entry'
+  | 'match_win'
+  | 'platform_fee'
+  | 'withdrawal';
 export type TxStatus =
   | 'Completed'
   | 'Pending ACH'
@@ -164,6 +235,8 @@ export type DepositMethod = 'gocardless_ach' | 'card';
 export interface Transaction {
   id: string;
   type: TxType;
+  /** Canonical transaction_history event name for wallet-ledger rows. */
+  eventType?: LedgerEventType;
   title: string;
   detail: string;
   amount: number;
@@ -1170,6 +1243,12 @@ export interface PlatformSettings {
   extraWithdrawalFee: number;
   maxDeposit: number;
   highDollarPayoutThreshold: number;
+  /** IRS W-9 / 1099 reporting threshold per calendar year (platform_settings.irs_w9_threshold). */
+  irsW9Threshold: number;
+  /** Owner-controlled Terms of Service / Skill-Gaming Rules versioning. */
+  termsVersion: string;
+  termsContent: string;
+  termsUpdatedAt: number | null;
   /** Owner-only emergency circuit breakers. Independent from the fee controls. */
   emergency: EmergencyControls;
   updatedAt: number | null;
@@ -1650,6 +1729,24 @@ export interface Enforcement {
 
 export type StaffActionResult = { ok: boolean; error?: string; id?: string };
 
+export interface TermsEsignStaffRecord {
+  onboarding_completed: boolean;
+  accepted_terms_version: string | null;
+  accepted_terms_at: string | null;
+  terms_esign_signature: string | null;
+  terms_esign_ip: string | null;
+  signed_legal_name: string | null;
+  signature_history: Array<{
+    version?: string;
+    signature?: string;
+    signed_at?: string;
+    signedAt?: string;
+    ip?: string;
+    legal_name?: string;
+    legalName?: string;
+  }>;
+}
+
 /* ------------------------------------------------------------------ */
 /* Treasury & CPA Tax (Owner only)                                    */
 /* ------------------------------------------------------------------ */
@@ -1684,6 +1781,10 @@ export interface W9Record {
   submittedBy: string;
   /** E-signature audit proof. */
   signerIp?: string;
+  signedAt?: number;
+  businessName?: string;
+  taxClassification?: string;
+  signature?: string;
   esignConsent?: boolean;
   verificationStatus?: W9VerificationStatus;
 }
@@ -1694,6 +1795,8 @@ export interface MonthlyOperatingExpense {
   processorPct: number;
   /** Payment processor flat fee per deposit / VIP billing. */
   processorFlatFee: number;
+  /** Actual pass-through processor fees logged separately from wallet credits. */
+  processorFeeDeductions?: number;
   runpodGpu: number;
   cloudHosting: number;
   note?: string;
@@ -1732,7 +1835,7 @@ export interface TaxProfileBaseline {
 }
 
 export interface TreasuryState {
-  /** Calendar-year reportable threshold that triggers W-9 Required (default $600.00). */
+  /** Calendar-year reportable threshold that triggers W-9 Required (default $2,000.00). */
   w9Threshold: number;
   /** Withdrawal API fee charged per withdrawal (default $0.25). */
   payoutApiFee: number;

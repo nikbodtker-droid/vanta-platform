@@ -72,7 +72,7 @@ function createdTime(iso: string): string {
  */
 export function OnlineMatchPanel() {
   const navigate = useNavigate();
-  const { db, geoAccess } = useApp();
+  const { db, geoAccess, ensurePrePlayOnboarding } = useApp();
   const {
     ready,
     signedIn,
@@ -148,6 +148,7 @@ export function OnlineMatchPanel() {
       setCreateError(h2hAccess.message);
       return;
     }
+    if (!ensurePrePlayOnboarding()) return;
     if (createEntryPaused) {
       setCreateError(entriesNotice ?? 'New paid H2H entries are paused for maintenance.');
       return;
@@ -192,6 +193,7 @@ export function OnlineMatchPanel() {
       setJoinError({ id: match.id, message: h2hAccess.message });
       return;
     }
+    if (!ensurePrePlayOnboarding()) return;
     if (entryBreakerBlocks(controls, match.entry_fee, playCredits)) {
       setJoinError({
         id: match.id,

@@ -240,7 +240,7 @@ export function falseReportStrikeCount(db: AppDatabase, playerId: string, userna
 
 export function playerWalletTotal(db: AppDatabase, playerId: string, username: string): number {
   if (isDemoUser(db, playerId, username)) {
-    return round2(db.wallet.available + db.wallet.playCredits);
+    return round2((db.wallet.unplayedDeposit ?? 0) + db.wallet.available + db.wallet.playCredits);
   }
   const existing = db.playerSanctions.find((item) => item.playerId === playerId);
   return round2(existing?.walletBalance ?? mockWalletBalance(username));
